@@ -1,6 +1,6 @@
 ---
 name: audio-designer
-description: "Use when choosing, identifying or mixing sound for a video or game: what an audio file actually contains, finding music, ambience, animal calls, UI or effect sounds in a library, building a cue sheet, setting levels and ducking between voice, music, ambience and game sound, or checking a mix. Also when a sound 'is wrong', 'too loud', 'not heard' or 'doesn't fit'."
+description: "Use when choosing, identifying or mixing sound for a video or game: what an audio file actually contains, finding music, ambience, animal calls, UI or effect sounds in a library, authoring an original effect (foley, synthesis, layering, variants), building a cue sheet, setting levels and ducking between voice, music, ambience and game sound, or checking a mix. Also when a sound 'is wrong', 'too loud', 'not heard' or 'doesn't fit'."
 ---
 
 # Audio Designer
@@ -17,6 +17,8 @@ A filename or folder is a fourth, weaker kind: a guess. Never write "contains bi
 
 Read the project's sound profile first if it has one (`.claude/audio-designer.md` in the project): approved and rejected sounds, the voice, starting levels, the library ledger. Past verdicts beat any rule here.
 
+**For a game, also read its sonic identity** (`game-audio-direction` owns it, in `.claude/game-audio-direction.md`): the family rules, approved and rejected examples, pitch/motif policy, perspective and named exceptions. Choose, author and compare against those rules, in the context of what plays with the sound; report a deviation to the direction owner instead of changing the identity. If no identity is approved, offer a labelled comparison, never a palette of your own. Same pack, same key label or same reverb is provenance, not proof that files belong together: only a listener in context says "one game".
+
 ## Choose a sound
 
 Read [recognise-and-select.md](references/recognise-and-select.md). In short:
@@ -30,9 +32,13 @@ Read [recognise-and-select.md](references/recognise-and-select.md). In short:
 
 For ambience and animal calls also read [sound-without-hearing.md](references/sound-without-hearing.md); for cutting to music, [music-and-beats.md](references/music-and-beats.md).
 
+## Make an original effect
+
+When nothing fits or the brief asks for an original effect, read [sfx-authoring.md](references/sfx-authoring.md): event contract, source and method (edit, foley, synthesis), a job for every layer, clean variants, audition in repetition and collision, and a reproducible master with its source ledger. Keep intentional silence, needed attacks and semantic pitches; the user's ear judges character.
+
 ## Mix
 
-Read [mix-plan.md](references/mix-plan.md) before rendering anything with more than one layer. Write the cue sheet (layer, file, excerpt, cue time, gain, ducking) first, render, then meter **each stem after gain** and **each stretch of the export**. Levels set by an agent are starting points: name the ones the user must judge. To use personal approved mixes, run `mix_check.py calibrate --stems DIR [DIR ...] --out levels.json`; both the stem checker and renderer accept `--levels levels.json`. Without it the existing starting levels and ducking stay unchanged.
+Read [mix-plan.md](references/mix-plan.md) before rendering anything with more than one layer; for a game set, use its game-context audition (same sequence for A and B, repetition, collision, music states, music off). Write the cue sheet (layer, file, excerpt, cue time, gain, ducking) first, render, then meter **each stem after gain** and **each stretch of the export**. Levels set by an agent are starting points: name the ones the user must judge. To use personal approved mixes, run `mix_check.py calibrate --stems DIR [DIR ...] --out levels.json`; both the stem checker and renderer accept `--levels levels.json`. Without it the existing starting levels and ducking stay unchanged.
 
 `mix/mix_check.py stems --voice V --music M [--bed B] [--sfx S ...] [--mix FINAL]` meters those stems against mix-plan.md (voice and master loudness; music, bed and call levels against the voice during speech, in LU, calibrated on the mixes the user approved; effects over words) and `report` prints the cue-sheet rows. Stems must be aligned at zero with gains baked in. Its speech windows come from an energy gate, not a voice detector, and a PASS is a measurement, not a listen.
 
@@ -40,7 +46,7 @@ Read [mix-plan.md](references/mix-plan.md) before rendering anything with more t
 
 ## Hand off
 
-Per sound: file, excerpt, role, the three kinds of evidence (model labels and their scores, key measurements, any past verdict), gain and cue time, and **listening pending**. After the user listens, record the verdict and its reason in the project profile, so the next choice starts from it.
+Per sound: file, excerpt, role, family and the identity rules it meets (or the exception it needs), the three kinds of evidence (model labels and their scores, key measurements, any past verdict), gain and cue time, and **listening pending**. After the user listens, record the verdict and its reason in the project profile, so the next choice starts from it.
 
 ## The user's browser
 

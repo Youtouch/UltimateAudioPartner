@@ -13,8 +13,11 @@ The method: brief, shortlist by name, recognise, measure, rank, audiocard. Sourc
 | Timing | Usable length, attack (instant or soft), tail, loop needed |
 | Context | What plays with it: voice? music? Which frequencies are already taken? |
 | Constraints | Biome/source coherence, mono/stereo, rights, never-again list from the profile |
+| Identity (games) | Family and rule IDs from the game's identity (`game-audio-direction`), its approved anchor files, material and perspective, any named exception |
+| Pitch policy | Authored note or interval, harmonic variant per music state, or N/A for unpitched material |
+| Companions | The sounds it plays beside or after in the representative sequence: music state, ambience, neighbouring UI, voice |
 
-"Soft, playful, polished" becomes hypotheses to test (rounded attack, short controlled tail, a little pitch movement), not definitions. The profile's approved examples settle ambiguity.
+"Soft, playful, polished" becomes hypotheses to test (rounded attack, short controlled tail, a little pitch movement), not definitions. The profile's approved examples settle ambiguity. For a game, compare each candidate with the family's approved anchors (attack, tail, perspective, register, level at a matched audition gain); an outlier is a flag for the listener, not an automatic rejection, and a candidate that fits the family on its own may still clash with its companions.
 
 ## 2. Shortlist by name, then recognise
 
@@ -42,7 +45,8 @@ Read the tagger like this:
 - **Name the quantity.** Integrated LUFS, short-term, sample peak and true peak answer different questions.
 - **Short sounds:** integrated LUFS over a 0.3 s click is unreliable; report true peak and the time of the loudest instant instead.
 - **Tempo and key are meaningless** for noise, speech and short effects. Do not report them.
-- **Brightness is not quality.** A high 3.5 kHz+ share means it reads louder and tires faster, nothing more.
+- **A pitched one-shot has a note, not a key.** For a clean tuned UI or reward sound, report its measured pitch or interval and compare it with the authored note in the pitch policy; the authored value wins, the estimate is a cross-check. Whether it fits the music at the moment it plays is a listener's call over each music state.
+- **Brightness is not quality.** A high 3.5 kHz+ share is a measured spectral fact: it can motivate a masking review against what plays with it and a question about fatigue for the listener, but it does not by itself establish loudness, masking or fatigue.
 
 ## 4. Rank against a description
 
@@ -64,7 +68,7 @@ Preparation:      fade in 20 ms, out 150 ms, gain -12 dB under voice
 Listening:        pending
 ```
 
-Then a one-line reason per runner-up. If nothing passes the brief and constraints, say **no suitable match**, name what is missing, and suggest a source (another pack, recording, generation). Never present the least-bad file as a match.
+Then a one-line reason per runner-up. If nothing passes the brief and constraints, say **no suitable match**, name what is missing, and suggest a source (another pack, recording, generation; to make an original effect, [sfx-authoring.md](sfx-authoring.md)). Never present the least-bad file as a match.
 
 ## 6. Learn
 

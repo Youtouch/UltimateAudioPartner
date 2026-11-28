@@ -48,8 +48,10 @@ Energy, density and CV use the same first 60 s; inspect longer files' other pass
 - Put a bed about 30 dB under the voice before final loudness normalisation. In the
   worked mix, the bed was about -47 LUFS against a -16 LUFS voice mix. Meter the
   actual stem after gain; these are starting levels, not universal mastering targets.
-- Bright beds, with most energy above 3.5 kHz (insects/crickets), read louder than
-  their LUFS. Go lower still. Meter checks do not prove speech is clear.
+- Bright beds, with most energy above 3.5 kHz (insects/crickets), are a reason to
+  review band shares against the voice and ask for a listen, not an automatic extra
+  cut: brightness alone does not set the gain, and LUFS alone does not predict masking
+  or fatigue. Meter checks do not prove speech is clear.
 - One call as punctuation after a joke starts about 10-14 dB under the voice.
   Short calls may not yield useful integrated LUFS; also check their peak and placement.
 - Vary the biome between episodes and record the files, pack and biome in the series ledger.
