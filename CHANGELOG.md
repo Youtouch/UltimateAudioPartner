@@ -4,6 +4,7 @@ Changes are grouped by capability, newest first within each group. Dates and com
 
 ## Unreleased
 
+- Accuracy: the workflow also compares the search model (LAION CLAP) with GLAP on ESC-50 (`tools/bench/embed_compare.py`): zero-shot labelling and search precision.
 - Export: files are grouped into game events (`--event`); SOUND_EVENTS.json lists each event's variations, and `--engine godot` writes a Godot 4 AudioStreamRandomizer resource per event.
 - Agents: `audio_pick.py --list` and the `pick_sound_list` tool pick a whole scene or cue list at once, one checked brief per line, without using a file twice.
 - Search: `audio_search.py like --file` and the `find_similar` tool find library sounds that sound like a clip from outside the library.

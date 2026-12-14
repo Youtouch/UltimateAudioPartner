@@ -1,6 +1,7 @@
 """Turn identify_bench.py and pick_bench.py reports into a short Markdown summary (for a CI job summary).
 
     python tools/bench/accuracy_summary.py identify-summary.json picks-summary.json
+    python tools/bench/accuracy_summary.py --models models.json
 """
 
 import json
@@ -19,7 +20,24 @@ def load(path):
         return None
 
 
+def models_table(report):
+    out = ['## Search model comparison on ESC-50 (no listening)', '',
+           f"{report['clips']} clips, {report['classes']} classes, text \"the sound of <class>\".", '',
+           '| Model | Zero-shot top 1 | Top 5 | Search precision at 10 | Seconds per clip |', '|---|---|---|---|---|']
+    for name, r in report['models'].items():
+        if 'error' in r:
+            out.append(f"| {name} | could not load: {r['error'][:80]} | | | |")
+        else:
+            out.append(f"| {name} | {pct(r['zero_shot_top1'])} | {pct(r['zero_shot_top5'])} | "
+                       f"{pct(r['search_precision_at_10'])} | {r['seconds_per_clip']} |")
+    return '\n'.join(out)
+
+
 def main():
+    if len(sys.argv) > 2 and sys.argv[1] == '--models':
+        report = load(sys.argv[2])
+        print(models_table(report) if report else 'Model comparison did not finish.')
+        return
     identify = load(sys.argv[1]) if len(sys.argv) > 1 else None
     picks = load(sys.argv[2]) if len(sys.argv) > 2 else None
     out = ['## Accuracy on ESC-50 (real models, no listening)', '']
