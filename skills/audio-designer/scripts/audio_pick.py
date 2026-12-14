@@ -138,7 +138,9 @@ def grade(c, want, families, byid, need):
     else:
         level = 'low'
     if missing and not problems:
-        level = {'high': 'medium', 'medium': 'low'}.get(level, 'low')  # a named sound was not heard: one step down
+        # A named sound was not heard: listen before using it. On 300 layered scenes, picks missing a sound held
+        # every named sound 25% of the time against 86% for picks where all were heard, so they rank last.
+        level = 'low'
     return {'passed': not problems, 'confidence': level, 'reasons': reasons, 'problems': problems,
             'parts_heard': len(need.get('parts') or []) - len(missing)}
 
@@ -362,7 +364,7 @@ def check():
     assert not g['passed'], g
     layered = {'parts': [('wooden door slam', {'DOORS'}), ('rain', {'WATER'})]}
     g = grade({**base, 'card': card(door, 'sure')}, want, families, byid, layered)  # soft: a quiet layer unheard
-    assert g['passed'] and g['confidence'] == 'medium' and g['parts_heard'] == 1, g
+    assert g['passed'] and g['confidence'] == 'low' and g['parts_heard'] == 1, g
     assert any('"rain" was not clearly heard' in r for r in g['reasons']), g
     g = grade({**base, 'card': card(water, 'sure')}, want, families, byid,  # nothing it names heard: rejected
               {'parts': [('wooden door slam', {'DOORS'}), ('dog bark', {'ANIMALS'})]})
