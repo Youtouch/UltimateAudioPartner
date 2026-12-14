@@ -101,6 +101,47 @@ def head(query):
     return ABBR.get(content[-1], content[-1]) if content else query.strip().lower()
 
 
+# Words that join the sounds of a layered description: "thunder under rain, with a dog barking".
+JOINERS = re.compile(r'\s*(?:[,;]|\bwith\b|\band\b|\bover\b|\bunder\b|\bwhile\b|\bthen\b|\bfollowed by\b|\bplus\b'
+                     r'|\balong with\b|\bbehind\b|\bon top of\b|\bmixed with\b|\bas well as\b|\bbeneath\b)\s*', re.I)
+# Words about when or where a part plays, not what it is.
+FILLER = re.compile(r'\b(?:in the background|in the foreground|behind it|behind them|throughout|later|afterwards|after that'
+                    r'|at the same time|the whole time|all along|at first|now and then|from time to time)\b', re.I)
+
+
+def sound_parts(text, taxonomy=None):
+    """A layered description's separate sounds, or [] when it names one sound.
+    'steady rain on a roof, with a dog barking' -> ['steady rain on a roof', 'a dog barking'];
+    'door opening and closing' -> [] (both halves are door sounds). A part counts when it names a sound
+    category of its own; words that name none ("twice", "loudly") stay with the part before them."""
+    pieces = [FILLER.sub(' ', p) for p in JOINERS.split(text)]
+    pieces = [' '.join(p.split()) for p in pieces if p and re.search(r'[A-Za-z]{3}', p)]
+    if len(pieces) < 2:
+        return []
+    tagging = str(Path(__file__).resolve().parent.parent / 'tagging')
+    if tagging not in sys.path:
+        sys.path.insert(0, tagging)
+    import ucs
+    taxonomy = taxonomy or ucs.load_taxonomy()
+    byid = {r['catid']: r['category'] for r in taxonomy}
+    parts, families = [], []
+    for piece in pieces:
+        fam = {byid[c] for c in ucs.resolve_query(piece, taxonomy, loose=True)['catids']}
+        core = fam - {'AMBIENCE'}
+        lone_action = len(piece.split()) == 1 and piece.lower().endswith(('ing', 'ed'))  # "opening and closing"
+        if fam and parts and not lone_action and not any(core & (f - {'AMBIENCE'}) for f in families):
+            parts.append(piece)
+            families.append(fam)
+        elif parts:
+            parts[-1] += ' ' + piece
+            families[-1] |= fam if not families[-1] else set()
+        else:
+            parts.append(piece)
+            families.append(fam)
+    real = [p for p, f in zip(parts, families) if f]
+    return parts if len(real) >= 2 else []
+
+
 def label_matches(word_stem, label_names):
     """AudioSet labels naming the sound word as a whole word: 'rain' -> Rain, Raindrop, never Train."""
     if not word_stem:
@@ -223,6 +264,16 @@ class Index:
         label = np.array([max([s * lab.get(n, 0.0) for n, s in wanted.items()] or [0.0]) for lab in self.labels])
         return {'audio': audio, 'name': name, 'label': label}, wanted, {'audio': 1.0, 'name': 1.0, 'label': weight}
 
+    part_mode = 'label_sum'  # how parts of a layered description combine: 'label_min', 'label_sum', 'min', 'sum', 'off'
+    part_k = RRF_K
+    part_weight = 1.0
+
+    def _parts(self, text):
+        try:
+            return sound_parts(text)
+        except (ImportError, OSError, ValueError):  # no taxonomy: search the description as one sound, as before
+            return []
+
     def find(self, query, top=50, keep=None):
         """Fused ranking. `keep` is an optional boolean mask from the caller's filters; plain words in the
         query add their own (see parse)."""
@@ -234,8 +285,11 @@ class Index:
             return [{'path': self.paths[i], 'row': int(self.rows[i]), 'score': 0.0, 'name': self.names[i],
                      'words': self.words(i), 'matches_words': True, 'evidence': {}} for i in order], {}
         scores, wanted, weights = self.sources(text)
+        parts = [(self.sources(p), p) for p in self._parts(text)]
+        for (_, part_wanted, _), _ in parts:
+            wanted = {**part_wanted, **wanted}
 
-        def fuse(mask):
+        def fuse_one(scores, wanted, weights, mask):
             fused, ranks = np.zeros(len(self.paths)), {}
             found = np.zeros(len(self.paths), bool)
             for source, s in scores.items():  # audio and name find; label only confirms what they found
@@ -252,6 +306,29 @@ class Index:
             # Mostly-silent files only surface when the query is about silence.
             if not SILENT_LABELS & set(wanted):
                 fused[self.silence >= 0.5] *= 0.25
+            return fused, ranks
+
+        def fuse(mask):
+            fused, ranks = fuse_one(scores, wanted, weights, mask)
+            if parts and self.part_mode != 'off':
+                # A layered description: each sound ranks the files on its own. 'min' credits a file by its worst
+                # part, so only files that hold every sound gain; 'sum' credits each part separately.
+                per = []
+                for (part_scores, part_wanted, part_weights), _ in parts:
+                    if self.part_mode.startswith('label') and 'label' in part_scores:
+                        # What the tagger heard in each file: quieter layers show up in its labels even when the
+                        # file's single audio fingerprint is dominated by the loudest sound.
+                        part = np.where(mask, part_scores['label'], 0.0) if mask is not None else part_scores['label']
+                    else:
+                        part, _ = fuse_one(part_scores, part_wanted, part_weights, mask)
+                    order = np.argsort(-part)
+                    order = order[part[order] > 0]
+                    r = np.zeros(len(self.paths))
+                    r[order] = 1.0 / (self.part_k + np.arange(len(order)))
+                    per.append(r)
+                per = np.array(per)
+                extra = per.min(axis=0) * len(per) if self.part_mode in ('min', 'label_min') else per.sum(axis=0)
+                fused = fused + extra * self.part_weight
             return fused, ranks
 
         fused, ranks = fuse(keep)
@@ -437,6 +514,12 @@ def check():
     assert label_matches('click', ['Clicking', 'Tick', 'Clickety-clack']) == ['Clicking', 'Clickety-clack']
     assert head('a single soft wooden click') == 'click' and head('birds at dawn') == 'birds'
     assert head('calm piano without voices') == 'piano' and head('a short UI confirmation') == 'confirmation'
+    # Layered descriptions split into their sounds; one sound with an action stays whole.
+    assert sound_parts('distant thunder under steady rain on a tin roof, with a dog barking twice') == \
+        ['distant thunder', 'steady rain on a tin roof', 'a dog barking twice']
+    assert sound_parts('An engine idling in the background, and footsteps walking') == ['An engine idling', 'footsteps walking']
+    for one in ('door opening and closing', 'a single soft wooden click', 'birds at dawn', 'glass breaking with debris'):
+        assert sound_parts(one) == [], (one, sound_parts(one))
     # Fusion: a file ranked 2nd by two sources beats one ranked 1st by a single source.
     two = 2 / (RRF_K + 1)
     one = 1 / (RRF_K + 0)

@@ -33,10 +33,12 @@ sys.path.insert(0, str(HERE.parent / 'tagging'))
 import audio_describe  # noqa: E402
 import ucs  # noqa: E402
 
+UNHEARD_MIN = 0.2    # the tagger heard something at least this clearly...
+UNHEARD_FACTOR = 0.3  # ...so an audio-only family it did not hear at all counts this much
 SCALE = 100.0   # CLAP's similarity-to-logit scale: softmax over categories with it gives a relative share
 TOP = 3
 IDENTITY_FILE = 'AUDIO_IDENTITY.csv'
-IDENTITY_FIELDS = ['relative_path', 'catid', 'category', 'subcategory', 'confidence', 'support', 'alternatives',
+IDENTITY_FIELDS = ['relative_path', 'catid', 'category', 'subcategory', 'confidence', 'support', 'alternatives', 'also_heard',
                    'summary']
 
 
@@ -117,13 +119,26 @@ def label_reading(labels, taxonomy):
     return dict(sorted(out.items(), key=lambda kv: -kv[1])[:8])
 
 
-def combine(audio, label, name, byid):
+def heard_families(labels, taxonomy):
+    """Every family any tagger label maps to, however many subcategories a broad label ('Vehicle') fills first."""
+    index = _label_index(taxonomy)
+    return {taxonomy[n]['category'] for label in labels for _, _, n in index.get(label, ())}
+
+
+def combine(audio, label, name, byid, heard=None):
     """Rank candidate subcategories and say how many readings back the winner."""
     candidates = set(audio) | set(label) | set(name)
     top_label = max(label.values(), default=0.0)
+    label_families = {byid[c]['category'] for c in label} if heard is None else heard
     rows = []
     for cid in candidates:
         score = audio.get(cid, 0.0) + (0.8 * label.get(cid, 0.0) / top_label if top_label else 0.0) + (0.6 if cid in name else 0.0)
+        if (top_label >= UNHEARD_MIN and cid not in label and cid not in name
+                and byid[cid]['category'] not in label_families):
+            # The audio reading alone, for a family the tagger did not hear at all while it heard something
+            # clearly: on layered scenes this was the main source of wrong first answers (71% -> 85% right), and
+            # it helps single sounds too (ESC-50 top1 63.8% -> 65.4% in replay of logged readings).
+            score *= UNHEARD_FACTOR
         rows.append((score, cid))
     rows.sort(reverse=True)
     if not rows:
@@ -149,6 +164,56 @@ def combine(audio, label, name, byid):
             support.append('name (same family)')
         out.append({'catid': cid, 'category': row['category'].title(), 'subcategory': row['subcategory'].title(),
                     'explanation': row.get('explanation', ''), 'score': round(score, 3), 'support': support})
+    return out
+
+
+LAYER_MIN = 0.1     # a second sound must be heard at least this clearly by the tagger...
+LAYER_SHARE = 0.2   # ...and at least this share of the strongest label
+LAYER_VAGUE = 3     # a label that maps to more families than this ('Rub', 'Breaking') names no sound
+GENERIC_LABELS = {  # labels that name a kind of sound, not a separate source
+    'Music', 'Speech', 'Vehicle', 'Animal', 'Wood', 'Water', 'Liquid', 'Sound effect', 'Noise', 'Silence',
+    'Domestic animals, pets', 'Wild animals', 'Livestock, farm animals, working animals', 'Mechanisms', 'Tools',
+    'Inside, small room', 'Inside, large room or hall', 'Inside, public space', 'Outside, rural or natural',
+    'Outside, urban or manmade', 'Pink noise', 'White noise', 'Environmental noise'}
+_LABEL_INDEX = {}
+
+
+def _label_index(taxonomy):
+    key = id(taxonomy)
+    if key not in _LABEL_INDEX:
+        _LABEL_INDEX.clear()
+        _LABEL_INDEX[key] = label_index(taxonomy)
+    return _LABEL_INDEX[key]
+
+
+def layers(candidates, labels, byid, taxonomy, keep=3):
+    """Every separate sound heard, loudest first: the answer, then each other sound the tagger heard clearly.
+    A tagger label is a separate sound when none of the families it maps to is already named, so rain with a
+    dog barking gives [Rain, Dog] and a dog alone gives [Dog]. Ambience is a kind of recording, not a source,
+    so a label is named by its source family when it has one ('Insect' is Animals > Insect, not Ambience)."""
+    if not candidates:
+        return []
+    out = [{'catid': candidates[0]['catid'], 'category': candidates[0]['category'],
+            'subcategory': candidates[0]['subcategory'], 'from': 'answer'}]
+    index = _label_index(taxonomy)
+    first = byid[candidates[0]['catid']]['category']
+    seen = {first}
+    families = {label: {byid[c]['category'] for c, _, _ in index.get(label, ())} for label in labels}
+    for label, fams in families.items():  # the labels behind the answer are the answer, whatever else they map to
+        if first in fams:
+            seen |= fams
+    top = max(labels.values(), default=0.0)
+    for label, value in labels.items():
+        fams = families[label]
+        if (not fams or label in GENERIC_LABELS or len(fams) > LAYER_VAGUE or fams & seen
+                or value < max(LAYER_MIN, LAYER_SHARE * top)):
+            continue
+        seen |= fams
+        cid = min(index[label], key=lambda t: (byid[t[0]]['category'] == 'AMBIENCE', -t[1], t[2]))[0]
+        out.append({'catid': cid, 'category': byid[cid]['category'].title(), 'subcategory': byid[cid]['subcategory'].title(),
+                    'from': 'labels', 'label': label, 'score': round(value, 3)})
+        if len(out) == keep:
+            break
     return out
 
 
@@ -180,6 +245,9 @@ def sentence(card):
         what = f"{best['category']} > {best['subcategory']}"
         explanation = best['explanation'].split('. ')[0].rstrip('.')
         parts.append(f"{lead} {what}" + (f" ({explanation})" if explanation else '') + '.')
+    also = card.get('layers', [])[1:]
+    if also:
+        parts.append('Also heard: ' + ', '.join(f"{c['category']} > {c['subcategory']}" for c in also) + '.')
     heard = ', '.join(list(card['labels'])[:3])
     if heard:
         parts.append(f"Heard as {heard}.")
@@ -204,7 +272,7 @@ def card_for(path, labels, vector, measures, table_words, extra, catids, means, 
         name = ucs.weak_matches(path, taxonomy)
     except Exception:
         name = set()
-    candidates = combine(audio, label, name, byid)
+    candidates = combine(audio, label, name, byid, heard_families(labels, taxonomy) if labels else None)
     card = {'path': str(path), 'candidates': candidates, 'labels': dict(list(labels.items())[:5]),
             'words': table_words, 'seconds': measures.get('sound_s') or extra.get('seconds'),
             'readings': {'audio': {k: round(v, 3) for k, v in list(audio.items())[:TOP]},
@@ -212,6 +280,7 @@ def card_for(path, labels, vector, measures, table_words, extra, catids, means, 
                          'name': sorted(name)},
             **extra}
     card['confidence'] = confidence(candidates[0] if candidates else None)
+    card['layers'] = layers(candidates, labels, byid, taxonomy)
     card['summary'] = sentence(card)
     return card
 
@@ -319,6 +388,7 @@ def identity_rows(cards):
                      'category': best.get('category', ''), 'subcategory': best.get('subcategory', ''),
                      'confidence': card.get('confidence', 'unknown'), 'support': '+'.join(best.get('support', [])),
                      'alternatives': ' '.join(c['catid'] for c in card.get('candidates', [])[1:]),
+                     'also_heard': ' '.join(c['catid'] for c in card.get('layers', [])[1:]),
                      'summary': card.get('summary', '')})
     return rows
 
@@ -380,6 +450,20 @@ def check():
     assert text.startswith('Most likely') and 'Door' in text and '0.42 s' in text, text
     assert text.startswith('Most likely ' + c[0]['category'] + ', perhaps'), text
     assert sentence({'recognition_status': 'digital silence', 'candidates': []}).startswith('Not identified')
+    # Layers: a second family heard clearly is named; the same family or a faint label is not.
+    rain = next(r for r in byid.values() if r['catid'] == 'RAIN')
+    rc = [{'catid': 'RAIN', 'category': 'Rain', 'subcategory': rain['subcategory'].title()}]
+    got = layers(rc, {'Rain': 0.6, 'Dog': 0.4, 'Bark': 0.35, 'Music': 0.5, 'Rub': 0.4, 'Cough': 0.05}, byid, taxonomy)
+    assert [x['catid'] for x in got] == ['RAIN', 'ANMLDog'], got
+    assert [x['catid'] for x in layers(rc, {'Rain': 0.9, 'Rain on surface': 0.8}, byid, taxonomy)] == ['RAIN'], 'one sound'
+    insect = layers(rc, {'Rain': 0.6, 'Insect': 0.3}, byid, taxonomy)
+    assert [x['catid'] for x in insect] == ['RAIN', 'ANMLInsc'], 'named by its source, not as ambience'
+    # An audio-only family the tagger did not hear at all loses to what it did hear.
+    dog = 'ANMLDog'
+    c2 = combine({other: 0.95, dog: 0.05}, {dog: 0.5}, set(), byid)
+    assert c2[0]['catid'] == dog, c2
+    card['layers'] = got
+    assert 'Also heard: Animals > Dog' in sentence(card), sentence(card)
     # Zero-shot shares sum to at most one and keep order.
     means = np.eye(4, dtype='<f4')
     got = audio_reading(np.array([0.9, 0.1, 0, 0], '<f4'), list('wxyz'), means)

@@ -101,6 +101,7 @@ jobs:
         run: |
           python tools/bench/accuracy_summary.py identify-summary.json picks-summary.json | tee -a "$GITHUB_STEP_SUMMARY"
           cat identify-summary.json picks-summary.json || true   # also in the log, readable where artifacts are not
+          python -c "import json; [print(json.dumps({k: r.get(k) for k in ('class', 'combined', 'tagger', 'audio_reading', 'confidence')})) for r in json.load(open('identify.json'))['rows'] if not r.get('skipped')]" || true
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -111,6 +112,91 @@ jobs:
             picks.json
             identify-summary.json
             picks-summary.json
+
+  scenes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      UAP_SERVICE: 'off'
+      UAP_CACHE: ${{ github.workspace }}/.uapcache
+      HF_HOME: ${{ github.workspace }}/.hf
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+      LIMIT: ${{ github.event.inputs.limit || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install FFmpeg and the Python requirements (CPU PyTorch)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+
+      - name: Restore models and the dataset
+        uses: actions/cache@v4
+        with:
+          path: |
+            .hf
+            models
+            .uapcache
+            ESC-50-master
+          key: accuracy-models-esc50-v2
+
+      - name: Build the models folder (setup only; everything after this runs with no network for models)
+        env:
+          HF_HUB_OFFLINE: '0'
+        run: python tools/fetch_models.py
+
+      - name: Download ESC-50
+        run: |
+          if [ ! -f ESC-50-master/meta/esc50.csv ]; then
+            curl -sSL -o esc50.zip https://github.com/karoldvl/ESC-50/archive/refs/heads/master.zip
+            unzip -q esc50.zip && rm esc50.zip
+          fi
+          ls ESC-50-master/audio | wc -l
+
+      - name: Build layered scenes (names hidden)
+        run: python tools/bench/scene_bench.py build --esc50 ESC-50-master --out scenes --count 300
+
+      - name: Score identification on scenes
+        run: python tools/bench/scene_bench.py identify --scenes scenes --out scene-identify.json > scene-identify-summary.json
+
+      - name: Tag the scenes as a library
+        run: |
+          S=skills/audio-designer
+          python $S/scripts/audio_tag.py tag --root scenes/audio
+          python $S/scripts/audio_describe.py describe --root scenes/audio
+          python $S/scripts/audio_identify.py --root scenes/audio --all
+
+      - name: Score long-description search on scenes
+        run: python tools/bench/scene_bench.py search --scenes scenes --out scene-search.json > scene-search-summary.json
+
+      - name: Score automatic picks for long descriptions
+        run: python tools/bench/scene_bench.py picks --scenes scenes --out scene-picks.json > scene-picks-summary.json
+
+      - name: Show the scene scores
+        if: always()
+        run: |
+          cat scene-identify-summary.json scene-search-summary.json scene-picks-summary.json || true
+          python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-identify.json'))['rows']]" || true
+          python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-search.json'))['rows']]" || true
+          python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-picks.json'))['rows']]" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenes
+          path: |
+            scene-identify.json
+            scene-search.json
+            scene-picks.json
 
   models:
     runs-on: ubuntu-latest
