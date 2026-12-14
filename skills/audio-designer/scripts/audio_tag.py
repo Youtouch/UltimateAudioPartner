@@ -54,6 +54,7 @@ def tagger():
         name, _ = TAGGERS[TAGGER]
         remote = TAGGER.startswith('ced')  # CED's model code is in its local folder, pinned when it was installed
         folder = model_store.path(name)
+        model_store.prepare(name)  # files CED's own code would fetch online come from its folder instead
         _models['tagger'] = (
             AutoFeatureExtractor.from_pretrained(folder, trust_remote_code=remote, local_files_only=True),
             AutoModelForAudioClassification.from_pretrained(folder, trust_remote_code=remote,
