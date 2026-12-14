@@ -264,6 +264,10 @@ class Index:
         label = np.array([max([s * lab.get(n, 0.0) for n, s in wanted.items()] or [0.0]) for lab in self.labels])
         return {'audio': audio, 'name': name, 'label': label}, wanted, {'audio': 1.0, 'name': 1.0, 'label': weight}
 
+    part_mode = 'min'   # how the parts of a layered description combine: 'min', 'sum' or 'off'
+    part_k = RRF_K
+    part_weight = 1.0
+
     def _parts(self, text):
         try:
             return sound_parts(text)
@@ -306,17 +310,20 @@ class Index:
 
         def fuse(mask):
             fused, ranks = fuse_one(scores, wanted, weights, mask)
-            if parts:
-                # A layered description: each sound ranks the files on its own, and a file that ranks well for every
-                # part gathers the most. A file holding only the loudest part no longer ties with the whole scene.
-                total = len(parts)
+            if parts and self.part_mode != 'off':
+                # A layered description: each sound ranks the files on its own. 'min' credits a file by its worst
+                # part, so only files that hold every sound gain; 'sum' credits each part separately.
+                per = []
                 for (part_scores, part_wanted, part_weights), _ in parts:
                     part, _ = fuse_one(part_scores, part_wanted, part_weights, mask)
                     order = np.argsort(-part)
                     order = order[part[order] > 0]
                     r = np.zeros(len(self.paths))
-                    r[order] = 1.0 / (RRF_K + np.arange(len(order)))
-                    fused = fused + r * (3.0 / total) * 2
+                    r[order] = 1.0 / (self.part_k + np.arange(len(order)))
+                    per.append(r)
+                per = np.array(per)
+                extra = per.min(axis=0) * len(per) if self.part_mode == 'min' else per.sum(axis=0)
+                fused = fused + extra * self.part_weight
             return fused, ranks
 
         fused, ranks = fuse(keep)

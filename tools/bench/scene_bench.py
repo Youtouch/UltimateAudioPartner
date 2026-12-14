@@ -260,6 +260,22 @@ def search(a):
     from audio_search import Index
     index = Index(a.scenes / 'audio')
     truth = {s['filename']: set(s['sources'].split()) for s in scenes(a.scenes)}
+    variants = {'off': ('off', 60, 1.0), 'sum': ('sum', 60, 2.0), 'min': ('min', 60, 1.0), 'min_strong': ('min', 60, 3.0),
+                'min_k20': ('min', 20, 1.0)}
+    compare = {}
+    for label, (mode, k, weight) in variants.items():  # the same queries under each way of combining parts
+        index.part_mode, index.part_k, index.part_weight = mode, k, weight
+        ranks = []
+        for s in scenes(a.scenes):
+            names = [Path(r['path']).name for r in index.find(s['description'], 20)[0]]
+            ranks.append(names.index(s['filename']) + 1 if s['filename'] in names else None)
+        n = max(1, len(ranks))
+        compare[label] = {'first': round(sum(r == 1 for r in ranks) / n, 3),
+                          'top5': round(sum(bool(r) and r <= 5 for r in ranks) / n, 3),
+                          'top20': round(sum(bool(r) for r in ranks) / n, 3),
+                          'mrr': round(sum(1 / r for r in ranks if r) / n, 3)}
+    print(json.dumps({'part_combining': compare}, indent=1), file=sys.stderr)
+    index.part_mode, index.part_k, index.part_weight = Index.part_mode, Index.part_k, Index.part_weight
     rows, started = [], time.time()
     for s in scenes(a.scenes):
         want = set(s['sources'].split())
@@ -270,7 +286,7 @@ def search(a):
         rows.append({'scene': s['filename'], 'description': s['description'], 'rank': rank,
                      'top5_with_every_source': sum(want <= t for t in top5),
                      'top5_with_some_source': sum(bool(want & t) for t in top5),
-                     'top5': names[:5]})
+                     'top5': names[:5], 'parts': index._parts(index.parse(s['description'])[0])})
     n = max(1, len(rows))
     report = {
         'queries': len(rows),
