@@ -218,6 +218,9 @@ def identify(a):
             'found_labels': sum(bool(set(label_fams[:8]) & f) for f in want.values()),
             'layers_named': len(layers), 'layers_wrong': sum(f not in allowed for f in layers),
             'answers': answers[:5], 'layers': layers, 'summary': card.get('summary', ''),
+            'tagger': {k: round(v, 2) for k, v in list(tags['labels'].items())[:8]},
+            'label_reading': {k: round(v, 3) for k, v in list(card['readings']['labels'].items())[:8]},
+            'audio_reading': {k: round(v, 3) for k, v in list(card['readings']['audio'].items())[:5]},
         })
     total = sum(len(r['sources']) for r in rows)
 

@@ -181,7 +181,8 @@ jobs:
         if: always()
         run: |
           cat scene-identify-summary.json scene-search-summary.json || true
-          head -c 60000 scene-identify.json || true
+          python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-identify.json'))['rows']]" || true
+          python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-search.json'))['rows']]" || true
 
       - uses: actions/upload-artifact@v4
         if: always()
