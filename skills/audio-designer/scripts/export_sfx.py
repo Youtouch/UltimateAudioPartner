@@ -3,6 +3,7 @@
     python export_sfx.py --root D:/MySounds --list selection.txt --out D:/MyGame/Assets/Audio/SFX
     python export_sfx.py --root D:/MySounds --list selection.txt --out OUT --format ogg --rate 44100
     python export_sfx.py --root D:/MySounds --list selection.txt --out OUT --lufs -18     # loudness for long files
+    python export_sfx.py --root D:/MySounds --list doors.txt --out D:/MyGame/sfx --event door_open --engine godot
     python export_sfx.py check
 
 selection.txt holds one file per line, relative to --root (as the browser copies them) or absolute.
@@ -12,7 +13,9 @@ resampled, normalised to a true-peak target (-1 dBTP by default) or, with --lufs
 16- or 24-bit WAV or OGG Vorbis, and named by --pattern from {category}, {name}, {nn}, {pack} and {stem}.
 MANIFEST.csv in the output folder lists each source, its pack and any licence file found in the pack, every
 processing step and the measured descriptors. Originals are only read; the output folder may not be inside
-the library, so exported copies never end up tagged as library sounds.
+the library, so exported copies never end up tagged as library sounds. SOUND_EVENTS.json groups the files into
+events (one game sound, several interchangeable variations); --engine godot also writes one
+AudioStreamRandomizer .tres per event, so the game plays a random variation with no wiring.
 """
 
 import argparse
@@ -34,7 +37,9 @@ FORMATS = {'wav16': ('WAV', 'PCM_16', '.wav'), 'wav24': ('WAV', 'PCM_24', '.wav'
 LICENCE = re.compile(r'licen[cs]e|eula|terms|readme|credits', re.I)
 MANIFEST = ['output_file', 'source_path', 'pack', 'licence_files', 'steps', 'gain_db', 'output_true_peak_dbtp',
             'output_lufs_integrated', 'output_sound_s', 'output_format', 'output_rate'] + \
-           [f'source_{f}' for f in audio_describe.FIELDS[3:-1]]
+           [f'source_{f}' for f in audio_describe.FIELDS[3:-1]] + ['event']
+EVENTS_FILE = 'SOUND_EVENTS.json'
+ENGINES = ('none', 'godot')
 
 
 def slug(text):
@@ -103,8 +108,12 @@ def process(y, sr, rate, mode, peak_db, lufs, lufs_min_seconds):
 
 
 def export(root, paths, out, fmt='wav16', rate=48000, mode='peak', peak_db=-1.0, lufs=-18.0, lufs_min_seconds=3.0,
-           pattern='{category}_{name}_{nn}', category=None):
-    """Export `paths` (relative to root) to `out`. Returns the manifest rows."""
+           pattern='{category}_{name}_{nn}', category=None, event=None, engine='none'):
+    """Export `paths` (relative to root) to `out`. Returns the manifest rows.
+
+    Every row names its event (`event`, else the file's category): the files of one event are variations of one
+    game sound. SOUND_EVENTS.json lists each event's files; engine='godot' also writes one AudioStreamRandomizer
+    resource per event, so the game plays a random variation without anyone wiring it up."""
     import soundfile as sf
     from audio_search import clean_name
     root, out = Path(root).resolve(), Path(out).resolve()
@@ -112,6 +121,10 @@ def export(root, paths, out, fmt='wav16', rate=48000, mode='peak', peak_db=-1.0,
         raise ValueError('Choose an output folder outside the library: exported copies must not mix with the originals')
     if fmt not in FORMATS:
         raise ValueError(f'format must be one of {", ".join(FORMATS)}')
+    if engine not in ENGINES:
+        raise ValueError(f'engine must be one of {", ".join(ENGINES)}')
+    if engine == 'godot':
+        godot_project(out)  # refuse before writing anything
     out.mkdir(parents=True, exist_ok=True)
     container, subtype, suffix = FORMATS[fmt]
     tags, counters, rows = best_tags(root), {}, []
@@ -125,7 +138,7 @@ def export(root, paths, out, fmt='wav16', rate=48000, mode='peak', peak_db=-1.0,
             raise ValueError(f'{rel}: empty audio')
         described = audio_describe.measure(y, sr)
         y, out_sr, steps, gain = process(y, sr, rate, mode, peak_db, lufs, lufs_min_seconds)
-        cat = slug(category or tags.get(rel) or 'sfx')
+        cat = slug(category or event or tags.get(rel) or 'sfx')
         pack = rel.split('/')[0] if '/' in rel else ''
         words = [w for w in clean_name(rel, pack).split() if w not in cat.split('_')]
         name = slug(' '.join(words)) if words else 'sound'
@@ -144,7 +157,7 @@ def export(root, paths, out, fmt='wav16', rate=48000, mode='peak', peak_db=-1.0,
         rows.append({'output_file': target.name, 'source_path': rel, 'pack': pack, 'licence_files': ';'.join(licence_files(root, rel)),
                      'steps': '; '.join(steps), 'gain_db': round(gain, 2), 'output_true_peak_dbtp': check['true_peak_dbtp'],
                      'output_lufs_integrated': check['lufs_integrated'], 'output_sound_s': check['sound_s'],
-                     'output_format': fmt, 'output_rate': out_sr,
+                     'output_format': fmt, 'output_rate': out_sr, 'event': slug(event or cat),
                      **{f'source_{k}': v for k, v in described.items() if f'source_{k}' in MANIFEST}})
     manifest = out / 'MANIFEST.csv'
     old = []
@@ -152,7 +165,63 @@ def export(root, paths, out, fmt='wav16', rate=48000, mode='peak', peak_db=-1.0,
         with manifest.open(encoding='utf-8', newline='') as f:
             old = list(csv.DictReader(f))
     write_csv_atomic(manifest, MANIFEST, old + rows)
+    write_events(out, old + rows, engine)
     return rows
+
+
+def godot_project(out):
+    """The Godot project folder (holding project.godot) that contains `out`."""
+    out = Path(out).resolve()
+    for folder in [out, *out.parents]:
+        if (folder / 'project.godot').is_file():
+            return folder
+    raise ValueError('For Godot, export into a folder inside the Godot project (no project.godot found above '
+                     f'{out})')
+
+
+def events_of(out, rows):
+    """{event: [output files]} for every manifest row whose file is still in the output folder."""
+    events = {}
+    for r in rows:
+        name = r.get('event') or slug(r['output_file'].rsplit('_', 1)[0])
+        if (Path(out) / r['output_file']).is_file() and r['output_file'] not in events.get(name, []):
+            events.setdefault(name, []).append(r['output_file'])
+    return events
+
+
+def res_path(folder, name):
+    """A res:// path for `name` in `folder` (relative to the Godot project; '' for the project folder itself)."""
+    return 'res://' + '/'.join(part for part in (folder, name) if part)
+
+
+def godot_randomizer(files, folder):
+    """Text of a Godot 4 AudioStreamRandomizer resource playing one of `files` at random, never twice in a row."""
+    lines = [f'[gd_resource type="AudioStreamRandomizer" load_steps={len(files) + 1} format=3]', '']
+    lines += [f'[ext_resource type="AudioStream" path="{res_path(folder, f)}" id="{i + 1}"]' for i, f in enumerate(files)]
+    lines += ['', '[resource]', f'streams_count = {len(files)}']
+    for i in range(len(files)):
+        lines += [f'stream_{i}/stream = ExtResource("{i + 1}")', f'stream_{i}/weight = 1.0']
+    return '\n'.join(lines) + '\n'
+
+
+def write_events(out, rows, engine='none'):
+    """Write SOUND_EVENTS.json (and Godot .tres resources) from the full manifest. Returns the files written."""
+    out = Path(out).resolve()
+    events, written = events_of(out, rows), []
+    data = {'note': 'Each event is one game sound; its files are interchangeable variations. Play one at random, '
+                    'avoiding the last one played.',
+            'events': {name: {'files': files, 'variations': len(files)} for name, files in sorted(events.items())}}
+    if engine == 'godot':
+        project = godot_project(out)
+        folder = '' if out == project else relative_path(out.relative_to(project))
+        for name, files in sorted(events.items()):
+            target = out / f'{name}.tres'
+            target.write_text(godot_randomizer(files, folder), encoding='utf-8')
+            data['events'][name]['godot'] = res_path(folder, target.name)
+            written.append(target)
+    events_file = out / EVENTS_FILE
+    events_file.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
+    return [events_file] + written
 
 
 def read_list(path):
@@ -200,6 +269,22 @@ def check():
         assert sf.info(out / rows[0]['output_file']).format == 'OGG' and rows[0]['output_file'] == 'ui_click_01.ogg'
         with (out / 'MANIFEST.csv').open(encoding='utf-8') as f:
             assert len(list(csv.DictReader(f))) == 6, 'manifest keeps every export'
+        events = json.loads((out / EVENTS_FILE).read_text(encoding='utf-8'))['events']
+        assert events['ui']['files'] == ['ui_click_01.wav', 'ui_wind_01.wav', 'ui_click_01.ogg'], events
+        # Godot: refused outside a project; inside one, one randomizer per event with res:// paths.
+        try:
+            export(root, ['Pack/UI/UI_Click_01.wav'], Path(tmp) / 'nogodot', engine='godot')
+            raise AssertionError('godot export outside a Godot project must be refused')
+        except ValueError:
+            assert not (Path(tmp) / 'nogodot').exists()
+        game = Path(tmp) / 'godot'
+        game.mkdir()
+        (game / 'project.godot').write_text('config_version=5\n', encoding='utf-8')
+        rows = export(root, ['Pack/UI/UI_Click_01.wav', 'Pack/Wind Loop.wav'], game / 'audio' / 'sfx', event='Door Open',
+                      engine='godot')
+        text = (game / 'audio/sfx/door_open.tres').read_text(encoding='utf-8')
+        assert {r['event'] for r in rows} == {'door_open'} and 'streams_count = 2' in text, text
+        assert f'path="res://audio/sfx/{rows[1]["output_file"]}"' in text and 'stream_1/stream = ExtResource("2")' in text
         after = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in before}
         assert after == before, 'originals unchanged'
         try:
@@ -208,7 +293,8 @@ def check():
         except ValueError:
             pass
     print('PASS export_sfx check: -1 dBTP peak, lead silence within the 5 ms pre-roll, 16/24-bit WAV and OGG, 48 kHz, '
-          '-20 LUFS loudness mode, clean names, manifest with licence, originals unchanged')
+          '-20 LUFS loudness mode, clean names, manifest with licence, sound events, Godot randomizers, '
+          'originals unchanged')
 
 
 def main():
@@ -228,14 +314,18 @@ def main():
     parser.add_argument('--lufs-min-seconds', type=float, default=3.0, help='minimum file length for loudness rather than peak normalisation')
     parser.add_argument('--pattern', default='{category}_{name}_{nn}', help='output name template using {category}, {name}, {nn}, {pack} and {stem}')
     parser.add_argument('--category', help='category for every file (default: its best agreed studio tag, else sfx)')
+    parser.add_argument('--event', help='game sound these files are variations of (default: each file\'s category)')
+    parser.add_argument('--engine', default='none', choices=list(ENGINES),
+                        help='also write engine files: godot writes one AudioStreamRandomizer .tres per event '
+                             '(--out must be inside the Godot project)')
     a = parser.parse_args()
     if a.cmd == 'check':
         return check()
     if not (a.root and a.list and a.out):
         parser.error('--root, --list and --out are required')
     rows = export(a.root, read_list(a.list), a.out, a.format, a.rate, 'lufs' if a.lufs is not None else 'peak', a.peak,
-                  a.lufs if a.lufs is not None else -18.0, a.lufs_min_seconds, a.pattern, a.category)
-    print(json.dumps([{k: r[k] for k in ('output_file', 'source_path', 'steps')} for r in rows], indent=1))
+                  a.lufs if a.lufs is not None else -18.0, a.lufs_min_seconds, a.pattern, a.category, a.event, a.engine)
+    print(json.dumps([{k: r[k] for k in ('output_file', 'event', 'source_path', 'steps')} for r in rows], indent=1))
 
 
 if __name__ == '__main__':

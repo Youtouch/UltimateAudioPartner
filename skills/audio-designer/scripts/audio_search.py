@@ -361,23 +361,51 @@ def like(index, approved, rejected=(), avoid=None, min_seconds=0, top=20, exact=
     a, r = pick(approved), pick(rejected)
     if not a:
         raise SystemExit('no library file matches the approved examples: ' + ', '.join(approved))
-    sim_a = index.audio @ index.audio[a].T
-    score = like_score(sim_a.mean(axis=1), (index.audio @ index.audio[r].T).max(axis=1) if r else np.zeros(len(index.paths)))
-    skip = set(a) | set(r)
+    return rank_like(index, index.audio[a], index.audio[r] if r else None, set(a) | set(r), avoid, min_seconds, top)
+
+
+def rank_like(index, approved, rejected=None, skip=(), avoid=None, min_seconds=0, top=20):
+    """Library files ranked by closeness to the approved vectors, away from the rejected ones."""
+    sim_a = index.audio @ np.asarray(approved).T
+    score = like_score(sim_a.mean(axis=1), (index.audio @ np.asarray(rejected).T).max(axis=1)
+                       if rejected is not None and len(rejected) else np.zeros(len(index.paths)))
     pattern = re.compile(avoid, re.I) if avoid else None
     out, seen = [], set()
     for i in np.argsort(-score):
         base = index.paths[i].rsplit('/', 1)[-1].rsplit('.', 1)[0].lower()  # a WAV and its MP3 copy are one result
-        if i in skip or base in seen or index.seconds[i] < min_seconds:
+        if i in skip or base in seen or index.seconds[i] < min_seconds or index.rows[i] < 0:
             continue
         if pattern and (pattern.search(index.label_text[i]) or pattern.search(index.paths[i])):
             continue
         seen.add(base)
         out.append({'path': index.paths[i], 'score': round(float(score[i]), 3), 'approved': round(float(sim_a[i].mean()), 3),
-                    'seconds': round(float(index.seconds[i]), 1), 'labels': index.label_text[i].split(' 0-')[0][:120]})
+                    'seconds': round(float(index.seconds[i]), 1), 'labels': index.label_text[i].split(' 0-')[0][:120],
+                    'words': index.words(i)})
         if len(out) == top:
             break
     return out
+
+
+def file_vectors(files):
+    """CLAP fingerprints of audio files outside the library (their first 10 s, as tagging does)."""
+    from audio_tag import CLAP_WINDOW, decode, embed_audio
+    clips = []
+    for f in files:
+        y48, _ = decode(Path(f), CLAP_WINDOW)
+        clips.append(y48[:48000 * CLAP_WINDOW])
+    return embed_audio(clips)
+
+
+def like_files(index, files, rejected_files=(), avoid=None, min_seconds=0, top=20):
+    """Library files that sound like reference clips from anywhere (a game capture, a sound found online...).
+    Library files that are byte-for-byte the same clip rank first; that is expected."""
+    files = [Path(f) for f in files]
+    missing = [str(f) for f in list(files) + [Path(f) for f in rejected_files] if not f.is_file()]
+    if missing:
+        raise SystemExit('not a file: ' + ', '.join(missing))
+    approved = file_vectors(files)
+    rejected = file_vectors(rejected_files) if rejected_files else None
+    return rank_like(index, approved, rejected, (), avoid, min_seconds, top)
 
 
 def collapse_duplicates(results, groups, top):
@@ -507,7 +535,9 @@ def main():
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     k.add_argument('--root', type=Path, required=True, help='folder containing the audio library')
-    k.add_argument('--approved', nargs='+', required=True, help='path substrings of approved files')
+    k.add_argument('--approved', nargs='+', default=[], help='path substrings of approved library files')
+    k.add_argument('--file', nargs='+', default=[], type=Path,
+                   help='audio files from anywhere (outside the library) to sound like, e.g. a game capture')
     k.add_argument('--rejected', nargs='*', default=[], help='path substrings of rejected counter-examples')
     k.add_argument('--avoid', help='regex over file paths and labels in every window, e.g. "Choir|Sing|Speech|Organ|Voice|Lyric|Vocal"')
     k.add_argument('--min-seconds', type=float, default=0, help='minimum full-file duration in seconds')
@@ -528,7 +558,10 @@ def main():
         if a.cmd == 'find':
             request.update(query=a.query, top=a.top, precision=a.precision)
         else:
-            request.update(approved=a.approved, rejected=a.rejected, avoid=a.avoid, min_seconds=a.min_seconds, top=a.top)
+            if not a.approved and not a.file:
+                raise SystemExit('give --approved library files or --file clips')
+            request.update(approved=a.approved, rejected=a.rejected, avoid=a.avoid, min_seconds=a.min_seconds, top=a.top,
+                           files=[str(f.resolve()) for f in a.file])
         answer = search_service.ask(request)
         if answer is not None:
             return print(json.dumps(answer, indent=1))
@@ -538,6 +571,10 @@ def main():
     if a.cmd == 'names':
         return print(f'{len(index.names)} names embedded, cache at {a.root / "AUDIO_NAMES_clap.npz"}')
     if a.cmd == 'like':
+        if a.file:
+            return print(json.dumps(like_files(index, a.file, (), a.avoid, a.min_seconds, a.top), indent=1))
+        if not a.approved:
+            raise SystemExit('give --approved library files or --file clips')
         return print(json.dumps(like(index, a.approved, a.rejected, a.avoid, a.min_seconds, a.top), indent=1))
 
 

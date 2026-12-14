@@ -3,6 +3,7 @@
     python audio_pick.py --root D:/lib "short wooden door slam"
     python audio_pick.py --root D:/lib "rain loop" --count 3 --min-seconds 5 --loop
     python audio_pick.py --root D:/lib "laser shot" --avoid cartoon --json
+    python audio_pick.py --root D:/lib --list cues.txt                 # a scene or cue list, one brief per line
     python audio_pick.py check
 
 Each candidate from the ranked search is re-identified and measured, then checked against the brief:
@@ -196,6 +197,47 @@ def pick(root, brief, count=1, min_seconds=None, max_seconds=None, loop=False, a
             **verdict}
 
 
+def pick_list(root, items, index=None):
+    """Checked picks for every line of a cue list or scene breakdown, never using one file twice.
+
+    items: [{'brief', 'count', 'min_seconds', 'max_seconds', 'loop', 'avoid'}] (only 'brief' is needed)."""
+    from audio_search import Index
+    index = index or Index(Path(root))
+    used, out = [], []
+    for item in items:
+        if isinstance(item, str):
+            item = {'brief': item}
+        brief = str(item.get('brief') or '').strip()
+        if not brief:
+            continue
+        result = pick(root, brief, int(item.get('count') or 1), item.get('min_seconds'), item.get('max_seconds'),
+                      bool(item.get('loop')), item.get('avoid') or [], used, index=index)
+        used += [p['path'] for p in result['picks']]
+        out.append(result)
+    ready = sum(r['ready'] for r in out)
+    return {'items': out, 'ready': ready == len(out) and bool(out),
+            'verdict': f'{ready} of {len(out)} cues ready with checked picks.' +
+                       ('' if ready == len(out) else ' Not ready: ' + '; '.join(
+                           f"{r['brief']} ({r['verdict']})" for r in out if not r['ready']))}
+
+
+def parse_cue(line):
+    """'rain loop | count=3 loop min=5 max=60 avoid=thunder' -> pick_list item."""
+    brief, _, options = line.partition('|')
+    item = {'brief': brief.strip()}
+    for word in options.split():
+        key, _, value = word.partition('=')
+        if key == 'loop':
+            item['loop'] = True
+        elif key == 'count' and value.isdigit():
+            item['count'] = int(value)
+        elif key in ('min', 'max'):
+            item[f'{key}_seconds'] = float(value)
+        elif key == 'avoid' and value:
+            item.setdefault('avoid', []).append(value)
+    return item
+
+
 def rejected_by_user(folder):
     """Sounds a person rejected in the browser (AUDIO_VERDICTS.json): never picked again."""
     try:
@@ -272,6 +314,9 @@ def check():
     assert g['problems'] == ['mentions "cartoon", which the brief avoids'], g
     g = grade({**base, 'recognition_status': 'digital silence', 'card': {}}, want, families, byid, {})
     assert not g['passed'], g
+    assert parse_cue('rain loop | count=3 loop min=5 avoid=thunder') == {
+        'brief': 'rain loop', 'count': 3, 'loop': True, 'min_seconds': 5.0, 'avoid': ['thunder']}
+    assert parse_cue('door slam') == {'brief': 'door slam'}
     v = _verdict([{'confidence': 'high'}], 2, want, label)
     assert not v['ready'] and 'No other candidate' in v['verdict'], v
     assert _verdict([], 1, want, label)['ready'] is False
@@ -283,7 +328,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                      epilog='Example: python scripts/audio_pick.py --root D:/lib "rain loop" --count 3 --loop',
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('brief', help='what the sound is for, in plain words; "check" runs the self-test')
+    parser.add_argument('brief', nargs='?', help='what the sound is for, in plain words; "check" runs the self-test')
+    parser.add_argument('--list', type=Path, help='a cue list: one brief per line, options after "|" '
+                                                  '(count=3 loop min=5 max=60 avoid=word); no file is used twice')
     parser.add_argument('--root', type=Path, help='a tagged library')
     parser.add_argument('--count', type=int, default=1, help='how many different sounds to pick (default 1)')
     parser.add_argument('--min-seconds', type=float, help='shortest acceptable length')
@@ -296,6 +343,23 @@ def main():
         return check()
     if not a.root:
         parser.error('give --root')
+    if a.list:
+        items = [parse_cue(line) for line in a.list.read_text(encoding='utf-8').splitlines()
+                 if line.strip() and not line.lstrip().startswith('#')]
+        import search_service
+        result = search_service.ask({'command': 'pick_list', 'root': str(a.root.resolve()), 'items': items})
+        if result is None:
+            result = pick_list(a.root, items)
+        if a.json:
+            return print(json.dumps(result, indent=1))
+        print(result['verdict'])
+        for r in result['items']:
+            print(f"\n{r['brief']}: {r['verdict']}")
+            for p in r['picks']:
+                print(f"  {p['path']}  [{p['confidence']}]")
+        return
+    if not a.brief:
+        parser.error('give a brief or --list')
     request = {'command': 'pick', 'root': str(a.root.resolve()), 'brief': a.brief, 'count': a.count,
                'min_seconds': a.min_seconds, 'max_seconds': a.max_seconds, 'loop': a.loop, 'avoid': a.avoid}
     import search_service

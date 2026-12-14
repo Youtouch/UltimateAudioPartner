@@ -4,8 +4,8 @@
     claude mcp add ultimate-audio-partner -- python /path/to/skills/audio-designer/scripts/mcp_server.py --root D:/MySounds
     python scripts/mcp_server.py check                       # protocol and tool self-test on a synthetic library
 
-Tools: library_status, pick_sounds, search_sounds, identify_sound, identify_library, describe_sound,
-more_like_these, listen_page, get_picks, export_sounds. Everything runs on this computer; nothing is uploaded. The protocol is JSON-RPC 2.0, one message
+Tools: library_status, pick_sounds, pick_sound_list, search_sounds, identify_sound, identify_library, describe_sound,
+more_like_these, find_similar, listen_page, get_picks, export_sounds. Everything runs on this computer; nothing is uploaded. The protocol is JSON-RPC 2.0, one message
 per line on stdin/stdout (the Model Context Protocol's stdio transport), with no extra dependency. Library code
 that prints is redirected to stderr so it can never corrupt the protocol stream.
 """
@@ -29,7 +29,8 @@ VERSION = '1.2.0'
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 INSTRUCTIONS = (
     'Sound library tools that let an agent choose sounds on its own; nobody has to listen. Start with '
-    'library_status. To choose sounds for a need, call pick_sounds with a plain brief ("short wooden door slam") and '
+    'library_status. For a scene or cue list, break it into one brief per sound and call pick_sound_list. '
+    'To choose sounds for one need, call pick_sounds with a plain brief ("short wooden door slam") and '
     'any limits: it re-identifies and measures every candidate, drops the ones that fail, and returns checked picks '
     'with a confidence and reasons. Deliver high and medium picks directly (export_sounds). For a low pick, try other '
     'words or limits before delivering it, and say it is unverified. Report confidence honestly ("a guess" is a guess). '
@@ -80,6 +81,19 @@ TOOLS = [
          'exclude': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Library paths not to pick again'},
          'library': {'type': 'string', 'description': 'Folder of sounds (optional when the server has a default)'}}},
      'annotations': {'readOnlyHint': True}},
+    {'name': 'pick_sound_list',
+     'description': 'Checked picks for a whole scene or cue list in one call. Break the scene into one brief per '
+                    'sound first ("tavern crowd ambience" with loop, "wooden door open", "punch impact" with count 3). '
+                    'Each cue is checked like pick_sounds, and no file is used for two cues. "ready" is true when '
+                    'every cue is ready.',
+     'inputSchema': {'type': 'object', 'required': ['cues'], 'properties': {
+         'cues': {'type': 'array', 'description': 'One object per sound (max 50)', 'items': {
+             'type': 'object', 'required': ['brief'], 'properties': {
+                 'brief': {'type': 'string'}, 'count': {'type': 'integer'}, 'min_seconds': {'type': 'number'},
+                 'max_seconds': {'type': 'number'}, 'loop': {'type': 'boolean'},
+                 'avoid': {'type': 'array', 'items': {'type': 'string'}}}}},
+         'library': {'type': 'string', 'description': 'Folder of sounds (optional when the server has a default)'}}},
+     'annotations': {'readOnlyHint': True}},
     {'name': 'search_sounds',
      'description': 'Find sounds by description, e.g. "short wooden door slam" or "rain on a tin roof, loopable". '
                     'Put the sound first and describing words after. A UCS category word ("footsteps", "UI click") '
@@ -121,6 +135,17 @@ TOOLS = [
          'top': {'type': 'integer', 'description': 'How many results (default 10, max 100)'},
          'library': {'type': 'string'}}},
      'annotations': {'readOnlyHint': True}},
+    {'name': 'find_similar',
+     'description': 'Find library sounds that sound like reference clips from anywhere: a capture from a game, a '
+                    'sound the user found online, a temp track. Give full paths of the clips; it compares audio '
+                    'fingerprints, not names. Use identify_sound on the clip to say what it is.',
+     'inputSchema': {'type': 'object', 'required': ['files'], 'properties': {
+         'files': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Full paths of reference clips (max 10)'},
+         'avoid': {'type': 'string', 'description': 'Regex of names or labels to drop, e.g. "Speech|Music"'},
+         'min_seconds': {'type': 'number', 'description': 'Shortest acceptable length'},
+         'top': {'type': 'integer', 'description': 'How many results (default 10, max 100)'},
+         'library': {'type': 'string'}}},
+     'annotations': {'readOnlyHint': True}},
     {'name': 'listen_page',
      'description': 'Open a local page in the user\'s browser that shows only the sounds you picked, so they can '
                     'play each one and like or reject it. Returns the link to give the user. Then call get_picks.',
@@ -139,13 +164,19 @@ TOOLS = [
      'annotations': {'readOnlyHint': True}},
     {'name': 'export_sounds',
      'description': 'Copy chosen sounds into a game or project folder: trims silence, normalises level, converts '
-                    'format, names files {category}_{name}_{nn} and writes MANIFEST.csv. Never changes originals.',
+                    'format, names files {category}_{name}_{nn}, writes MANIFEST.csv and SOUND_EVENTS.json (files grouped '
+                    'into game events), and for Godot one random-variation resource per event. Never changes originals.',
      'inputSchema': {'type': 'object', 'required': ['paths', 'out'], 'properties': {
          'paths': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Library paths to export'},
          'out': {'type': 'string', 'description': 'Full path of the folder to write to (outside the library)'},
          'format': {'type': 'string', 'enum': ['wav16', 'wav24', 'ogg'], 'description': 'Default wav16'},
          'lufs': {'type': 'number', 'description': 'Loudness target for files of 3 s or more (default: peak -1 dBTP)'},
          'category': {'type': 'string', 'description': 'Category word for the file names'},
+         'event': {'type': 'string', 'description': 'Game sound these files are variations of, e.g. door_open; '
+                                                    'SOUND_EVENTS.json groups files by event'},
+         'engine': {'type': 'string', 'enum': ['none', 'godot'],
+                    'description': 'godot: also write one AudioStreamRandomizer .tres per event (out must be inside '
+                                   'the Godot project)'},
          'library': {'type': 'string'}}},
      'annotations': {'readOnlyHint': False, 'destructiveHint': False}},
 ]
@@ -253,6 +284,21 @@ class Tools:
                                     'max_seconds': number('max_seconds'), 'loop': bool(args.get('loop')),
                                     'avoid': [str(w) for w in args.get('avoid') or []], 'exclude': exclude})
 
+    def pick_sound_list(self, args):
+        root = _library(args, self.default)
+        cues = []
+        for cue in (args.get('cues') or [])[:50]:
+            cue = {'brief': cue} if isinstance(cue, str) else dict(cue)
+            if not str(cue.get('brief') or '').strip():
+                continue
+            cues.append({'brief': str(cue['brief']).strip(), 'count': _int(cue.get('count'), 1, 1, 20),
+                         'min_seconds': cue.get('min_seconds') if isinstance(cue.get('min_seconds'), (int, float)) else None,
+                         'max_seconds': cue.get('max_seconds') if isinstance(cue.get('max_seconds'), (int, float)) else None,
+                         'loop': bool(cue.get('loop')), 'avoid': [str(w) for w in cue.get('avoid') or []]})
+        if not cues:
+            raise ValueError('Give at least one cue with a brief')
+        return self._service().run({'command': 'pick_list', 'root': str(root), 'items': cues})
+
     def identify_library(self, args):
         import audio_identify
         import recall_tags
@@ -292,6 +338,16 @@ class Tools:
         return self._service().run({'command': 'like', 'root': str(root), 'approved': approved,
                                     'rejected': [str(p) for p in args.get('rejected') or []],
                                     'avoid': args.get('avoid'), 'top': _int(args.get('top'), 10, 1, 100)})
+
+    def find_similar(self, args):
+        root = _library(args, self.default)
+        files = [str(Path(f).expanduser().resolve()) for f in (args.get('files') or [])][:10]
+        if not files:
+            raise ValueError('Give the full path of at least one reference clip')
+        minimum = args.get('min_seconds')
+        return self._service().run({'command': 'like', 'root': str(root), 'approved': [], 'files': files,
+                                    'avoid': args.get('avoid'), 'top': _int(args.get('top'), 10, 1, 100),
+                                    'min_seconds': float(minimum) if isinstance(minimum, (int, float)) else 0})
 
     def listen_page(self, args):
         root = _library(args, self.default)
@@ -344,9 +400,13 @@ class Tools:
         lufs = args.get('lufs')
         rows = export_sfx.export(root, paths, out, fmt=args.get('format') or 'wav16',
                                  mode='lufs' if lufs is not None else 'peak', lufs=float(lufs if lufs is not None else -18),
-                                 category=(args.get('category') or '').strip() or None)
-        return {'out': str(out.resolve()), 'files': [r['output_file'] for r in rows],
-                'manifest': str(out.resolve() / 'MANIFEST.csv')}
+                                 category=(args.get('category') or '').strip() or None,
+                                 event=(args.get('event') or '').strip() or None, engine=args.get('engine') or 'none')
+        result = {'out': str(out.resolve()), 'files': [r['output_file'] for r in rows],
+                  'manifest': str(out.resolve() / 'MANIFEST.csv'), 'events': str(out.resolve() / export_sfx.EVENTS_FILE)}
+        if (args.get('engine') or 'none') == 'godot':
+            result['godot'] = sorted(f'{r["event"]}.tres' for r in {r['event']: r for r in rows}.values())
+        return result
 
     # ------------------------------------------------------------------------------------------- helpers
 
@@ -506,7 +566,7 @@ def check():
             call('notifications/initialized', notify=True)
             assert call('ping')['result'] == {}
             names = [t['name'] for t in call('tools/list')['result']['tools']]
-            assert names == [t['name'] for t in TOOLS] and len(names) == 10, names
+            assert names == [t['name'] for t in TOOLS] and len(names) == 12, names
             for t in TOOLS:
                 assert t['description'] and t['inputSchema']['type'] == 'object', t['name']
             assert call('nope')['error']['code'] == -32601
@@ -524,6 +584,10 @@ def check():
             assert failed and 'does not exist' in bad['error'], bad
             empty, failed = tool('search_sounds', query='  ')
             assert failed and 'query' in empty['error']
+            nofile, failed = tool('find_similar', files=[str(root / 'nope.wav')])
+            assert failed and 'not a file' in nofile['error'], nofile
+            empty, failed = tool('pick_sound_list', cues=[{'brief': ' '}])
+            assert failed and 'cue' in empty['error'], empty
             empty, failed = tool('pick_sounds', brief='')
             assert failed and 'brief' in empty['error']
             whole, failed = tool('identify_library')
@@ -556,6 +620,12 @@ def check():
             exported, failed = tool('export_sounds', paths=['click_1'], out=str(out), category='ui')
             assert not failed and len(exported['files']) == 1 and (out / 'MANIFEST.csv').exists(), exported
             assert (root / 'UI' / 'click_1.wav').exists()
+            (Path(d) / 'proj').mkdir()
+            (Path(d) / 'proj' / 'project.godot').write_text('config_version=5\n', encoding='utf-8')
+            godot, failed = tool('export_sounds', paths=['click_1'], out=str(Path(d) / 'proj' / 'sfx'), event='click',
+                                 engine='godot')
+            assert not failed and godot['godot'] == ['click.tres'], godot
+            assert 'res://sfx/click_' in (Path(d) / 'proj/sfx/click.tres').read_text(encoding='utf-8')
             relative, failed = tool('export_sounds', paths=['click_1'], out='game')
             assert failed and 'full path' in relative['error']
 
@@ -566,7 +636,7 @@ def check():
         finally:
             proc.stdin.close()
             proc.wait(timeout=20)
-    print('mcp_server check: PASS (protocol, 10 tools, bulk identify, listen page round trip, export)')
+    print('mcp_server check: PASS (protocol, 12 tools, bulk identify, listen page round trip, export)')
 
 
 def main():
