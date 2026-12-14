@@ -70,7 +70,11 @@ def from_package(package, out):
         tmp = Path(tempfile.mkdtemp())
         package = tmp / pin['asset']
         print(f'Downloading {pin["asset"]} ({pin["bytes"] / 1e9:.1f} GB, one time, no account) ...')
-        urllib.request.urlretrieve(pin['url'], package)
+        try:
+            urllib.request.urlretrieve(pin['url'], package)
+        except OSError as exc:
+            raise SystemExit(f'Could not download the models package ({exc}). Copy {pin["asset"]} from another '
+                             'machine and run: python tools/fetch_models.py --package FILE')
     files = pack_models.unpack(package, out, pin['sha256'] or None, pin['bytes'] or None)
     print(f'{len(files)} files checked and unpacked into {out}. The tool now runs with no network.')
 
