@@ -23,7 +23,7 @@ PUBLISH_ROOT = {'SKILL.md', 'references', 'scripts', 'tagging', 'mix', 'render'}
 PUBLISH_SCRIPTS = {'any_file_tests.py', 'audio_tag.py', 'audio_map.py', 'audio_index.py', 'audio_search.py',
                    'sound_browser.py', 'sound_browser.html', 'library_metadata.py',
                    'library_tests.py', 'browser_tests.py', 'audio_describe.py', 'sfx_groups.py', 'export_sfx.py',
-                   'audio_visuals.py', 'visual_tests.py', 'demo_metadata.py', 'search_service.py', 'audio_identify.py'}
+                   'audio_visuals.py', 'visual_tests.py', 'demo_metadata.py', 'search_service.py', 'audio_identify.py', 'mcp_server.py'}
 PUBLISH_REFERENCES = {'mix-plan.md', 'music-and-beats.md', 'recognise-and-select.md', 'sound-without-hearing.md'}
 REPO_FILES = {'README.md', 'CHANGELOG.md', 'NOTICE', 'LICENSE', 'requirements.txt', '.gitignore',
               'Tag Library.bat', 'Sound Browser.bat', 'tag-library.sh', 'sound-browser.sh'}

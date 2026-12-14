@@ -21,6 +21,7 @@ CHECKS = [
     ('scripts/any_file_tests.py',),
     ('scripts/audio_search.py', 'check'),
     ('scripts/audio_identify.py', 'check'),
+    ('scripts/mcp_server.py', 'check'),
     ('scripts/audio_index.py', 'check'),
     ('scripts/audio_describe.py', 'check'),
     ('scripts/sfx_groups.py', 'check'),
