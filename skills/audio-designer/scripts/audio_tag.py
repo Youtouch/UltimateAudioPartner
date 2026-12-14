@@ -111,22 +111,35 @@ def clap():
     return _models['clap']
 
 
-def windows(y, sr, length=10.0):
-    size = int(sr * length)
-    return [y[i:i + size] for i in range(0, max(len(y), 1), size) if len(y[i:i + size]) >= sr * 0.05] or [y]
+def windows(y, sr, length=10.0, hop=None):
+    size, step = int(sr * length), int(sr * (hop or length))
+    out = []
+    for i in range(0, max(len(y), 1), step):
+        chunk = y[i:i + size]
+        if len(chunk) >= sr * 0.05 and not (step < size and out and len(chunk) < sr):
+            out.append(chunk)  # with overlap, a short tail already heard by the window before it is skipped
+        if i + size >= len(y):
+            break
+    return out or [y]
 
 
-def tag_samples(y, sr=16000, window=10.0):
-    """Per-window sigmoid probabilities over AudioSet labels (multi-label)."""
+TAG_WINDOW = 10.0  # seconds the tagger hears at once
+TAG_HOP = None     # seconds between window starts; None: back to back
+
+
+def tag_samples(y, sr=16000, window=None, hop=None):
+    """Per-window sigmoid probabilities over AudioSet labels (multi-label); the third value is the step in seconds."""
     import torch
+    window = window or TAG_WINDOW
+    hop = hop or TAG_HOP or window
     extractor, model = tagger()
     # Under a second, pad with silence: CED's first layer needs about 0.2 s, and both models were trained on 10 s clips.
-    chunks = [c if len(c) >= sr else np.pad(c, (0, sr - len(c))) for c in windows(y, sr, window)]
+    chunks = [c if len(c) >= sr else np.pad(c, (0, sr - len(c))) for c in windows(y, sr, window, hop)]
     inputs = extractor(chunks, sampling_rate=sr, return_tensors='pt').to(model.device)
     with torch.no_grad():
         out = model(**inputs).logits
         probs = (out if TAGGER.startswith('ced') else torch.sigmoid(out)).float().cpu().numpy()  # CED outputs probabilities
-    return probs, model.config.id2label, window
+    return probs, model.config.id2label, hop
 
 
 def summarise(probs, labels, window, top=8, floor=0.1):
