@@ -58,6 +58,13 @@ def score(rows, key):
     return {'top1': round(hit1 / n, 3), 'top3': round(hit3 / n, 3), 'family': round(fam / n, 3)}
 
 
+def compare_prompts(kept, taxonomy, want):
+    """Print to stderr identify's scores with each way of wording the CLAP prompts, on the same audio."""
+    import prompt_sets
+    vectors = {name: audio_identify.category_vectors(t) for name, t in prompt_sets.variants(taxonomy).items()}
+    print(json.dumps({'prompt_sets': prompt_sets.score(kept, taxonomy, vectors, want)}, indent=1), file=sys.stderr)
+
+
 def mapping_gaps():
     """Print to stderr the tagger labels no UCS subcategory maps, and extra mappings naming no tagger label."""
     from audio_tag import label_names
@@ -100,7 +107,7 @@ def main():
         decoys[c] = next((o for o in others if want[o] and not fams[o] & fams[c]), c)
     class_vectors = embed_text([f'the sound of {c.replace("_", " ")}' for c in classes])
 
-    rows, started = [], time.time()
+    rows, started, kept = [], time.time(), []
     for n, (path, cls) in enumerate(items, 1):
         t0 = time.time()
         y48, y16 = decode(path, 60)
@@ -114,6 +121,7 @@ def main():
             card = audio_identify.card_for('clip.wav', tags['labels'], vector, {}, [], {'recognition_status': 'recognised'},
                                            catids, means, taxonomy, byid)
             readings = card['readings']
+            kept.append((vector, tags['labels'], cls))
             decoy = decoys[cls]
             wrong = audio_identify.card_for(f'{decoy.replace("_", " ").title()} 03.wav', tags['labels'], vector, {}, [],
                                             {'recognition_status': 'recognised'}, catids, means, taxonomy, byid)
@@ -135,6 +143,7 @@ def main():
         if n % 50 == 0:
             print(f'{n}/{len(items)} files, {time.time() - started:.0f} s', file=sys.stderr)
 
+    compare_prompts(kept, taxonomy, lambda c: set(want[c]))
     scored = [r for r in rows if not r.get('skipped')]
     by_conf = defaultdict(list)
     for r in scored:

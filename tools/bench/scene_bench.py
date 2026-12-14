@@ -197,7 +197,7 @@ def identify(a):
     taxonomy = ucs.load_taxonomy()
     byid = {r['catid']: r for r in taxonomy}
     catids, means = audio_identify.category_vectors(taxonomy)
-    rows, started = [], time.time()
+    rows, started, kept = [], time.time(), []
     for s in scenes(a.scenes):
         sources = s['sources'].split()
         want = {c: families(c, taxonomy, byid)[1] for c in sources}
@@ -206,6 +206,7 @@ def identify(a):
         vector = embed_audio([y48[:48000 * CLAP_WINDOW]])[0]
         card = audio_identify.card_for('clip.wav', tags['labels'], vector, {}, [], {'recognition_status': 'recognised'},
                                        catids, means, taxonomy, byid)
+        kept.append((vector, tags['labels'], tuple(sources)))
         answers = [c['category'].upper() for c in card['candidates']]
         layers = [c['category'].upper() for c in card.get('layers', [])] or answers[:1]
         label_fams = [byid[c]['category'] for c in audio_identify.label_reading(tags['labels'], taxonomy)]
@@ -222,6 +223,11 @@ def identify(a):
             'label_reading': {k: round(v, 3) for k, v in list(card['readings']['labels'].items())[:8]},
             'audio_reading': {k: round(v, 3) for k, v in list(card['readings']['audio'].items())[:5]},
         })
+    import prompt_sets  # the same scenes with other wordings of the CLAP prompts (stderr); 'family' = first_right
+    vectors = {name: audio_identify.category_vectors(t) for name, t in prompt_sets.variants(taxonomy).items()}
+    print(json.dumps({'prompt_sets': prompt_sets.score(
+        kept, taxonomy, vectors, lambda srcs: set().union(*(families(c, taxonomy, byid)[0] for c in srcs)))},
+        indent=1), file=sys.stderr)
     total = sum(len(r['sources']) for r in rows)
 
     def share(key, of=None):
