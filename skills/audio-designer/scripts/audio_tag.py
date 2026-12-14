@@ -123,8 +123,8 @@ def windows(y, sr, length=10.0, hop=None):
     return out or [y]
 
 
-TAG_WINDOW = 10.0  # seconds the tagger hears at once
-TAG_HOP = None     # seconds between window starts; None: back to back
+TAG_WINDOW = 4.0  # seconds the tagger hears at once
+TAG_HOP = 2.0     # seconds between window starts; None: back to back
 
 
 def tag_samples(y, sr=16000, window=None, hop=None):
