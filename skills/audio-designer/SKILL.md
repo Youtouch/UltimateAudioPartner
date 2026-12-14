@@ -68,6 +68,8 @@ python scripts/audio_tag.py tag --root <library> --only "*animals*" --out tags.c
 python scripts/audio_tag.py rank "gentle wooden click" a.wav b.wav c.wav
 python scripts/audio_search.py find --root <library> "a wooden click" --top 20
 python scripts/audio_identify.py --root <library> "Pack/Door_03.wav"   # what is this sound? one plain sentence
+python scripts/audio_pick.py --root <library> "rain loop" --count 3 --loop --json   # checked picks, no listening needed
+python scripts/audio_identify.py --root <library> --all          # identify every file into AUDIO_IDENTITY.csv
 python tagging/ucs.py resolve "short bright click"
 python tagging/ucs.py alias --root <library> --word blip --catid UIClick
 python tagging/recall_tags.py query --root <library> "UI" --precision 0.9
@@ -85,7 +87,11 @@ python scripts/export_sfx.py --root <library> --list picks.txt --out <game folde
 
 **Searching by words.** The sound word of a query leads: in "a single soft wooden click" it is "click", and "soft" or "wooden" only refine. Describing words alone pull toward the wrong files ("soft" finds near-silence), so write the sound first. `audio_search.py names` caches each cleaned file name's text vector in `AUDIO_NAMES_clap.npz` beside the tags; it updates itself for new names.
 
-**As an MCP server.** `scripts/mcp_server.py --root <library>` exposes the same work as MCP tools (library_status, search_sounds, identify_sound, describe_sound, more_like_these, listen_page, get_picks, export_sounds) for agents without a shell. `listen_page` opens the browser on only your shortlist so the user can like or reject by ear; read the result with `get_picks`.
+**Picking with no listening step.** The user may never listen, so verify before you deliver: `python scripts/audio_pick.py --root <library> "<brief>" [--count N] [--min-seconds S] [--max-seconds S] [--loop] [--avoid word] --json` re-identifies and measures every candidate, checks it against the brief (UCS category, the audio's own rank for the brief, measured words, length, loop, audibility, clipping, avoided words, near-copies), drops failures with reasons, retries with the category's descriptions and returns picks with `high`/`medium`/`low` confidence and reasons. Deliver high and medium picks directly; for a low pick, try other words or limits first, and if you still deliver it, say it is unverified. `ready: false` means fewer picks passed than asked or one is low. Sounds the user rejected are never picked. Listening (`listen_page`) is optional polish, never a required step.
+
+**Identify the whole library once.** After tagging, run `python scripts/audio_identify.py --root <library> --all` (writes AUDIO_IDENTITY.csv, no model on audio) and then `tagging/recall_tags.py build --root <library>`: category searches then also find files whose names say nothing.
+
+**As an MCP server.** `scripts/mcp_server.py --root <library>` exposes the same work as MCP tools (library_status, pick_sounds, search_sounds, identify_sound, identify_library, describe_sound, more_like_these, listen_page, get_picks, export_sounds) for agents without a shell. Prefer `pick_sounds` to choose; `listen_page` and `get_picks` are optional, for a user who wants to choose by ear.
 
 **Identifying a sound.** `audio_identify.py` answers "what is this?" in one sentence: the likely UCS category, what the tagger heard, the measured words and the length, with a confidence word. `This is` means two independent readings agree (audio fingerprint vs UCS prompts, tagger labels through the UCS mapping, words in the file name); `Most likely` means they agree on the family; `Maybe` means one reading only, and it names the alternatives to listen for. Pass `--root` for library files (no audio is decoded; it reuses tags and fingerprints) or plain paths for loose files. Use it before describing a file to the user, and say `Maybe` verdicts as guesses. `--json` gives every reading. The first use on a machine prepares the UCS category vectors (about a minute on CPU), then reads them from disk.
 

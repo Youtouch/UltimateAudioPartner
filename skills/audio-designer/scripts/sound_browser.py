@@ -415,6 +415,24 @@ class Library:
                                  category=(body.get('category') or '').strip() or None)
         return {'out': str(out.resolve()), 'files': [r['output_file'] for r in rows], 'manifest': str(out.resolve() / 'MANIFEST.csv')}
 
+    def identify(self, rel):
+        """What the sound probably is, in one sentence: the saved AUDIO_IDENTITY.csv row when there is one,
+        otherwise worked out now from the saved tags and fingerprint (no model runs on the audio)."""
+        import audio_identify
+        rel = str(rel).replace('\\', '/')
+        path = self.metadata_root / audio_identify.IDENTITY_FILE
+        stamp = path.stat().st_mtime_ns if path.exists() else None
+        if getattr(self, '_identity_stamp', 'unset') != stamp:
+            self._identity, self._identity_stamp = audio_identify.read_identity(self.metadata_root), stamp
+        row = self._identity.get(rel)
+        if row:
+            return {'path': rel, 'summary': row['summary'], 'confidence': row['confidence'], 'catid': row['catid'],
+                    'saved': True}
+        card = audio_identify.identify_library(self.root, [rel], index=self.index())[0]
+        best = card['candidates'][0] if card.get('candidates') else {}
+        return {'path': rel, 'summary': card['summary'], 'confidence': card['confidence'],
+                'catid': best.get('catid', ''), 'saved': False}
+
     def listen(self, listen_id):
         """A listen list written by the agent plug-in: {'title', 'paths'} for sounds to audition."""
         import re
@@ -488,6 +506,8 @@ def handler(lib):
                     self.wfile.write(body)
                 elif url.path == '/api/search':
                     self.send_json(lib.search(q['q'], float(q.get('precision', .9))))
+                elif url.path == '/api/identify':
+                    self.send_json(lib.identify(q['p']))
                 elif url.path == '/api/listen':
                     self.send_json(lib.listen(q.get('id', '')))
                 elif url.path == '/api/categories':

@@ -204,6 +204,35 @@ def resolve(query, taxonomy, aliases=None):
         return dict(catids=[query],label=row['category']+' › '+row['subcategory'],remaining_query='')
     return taxonomy_module().resolve_query(query,aliases=aliases) if aliases else taxonomy_module().resolve_query(query)
 
+IDENTITY_FILE='AUDIO_IDENTITY.csv'
+
+
+def identify_source(root,paths,index,progress=print):
+    """(files x categories) bool: the sure or likely category from scripts/audio_identify.py --all, when that file
+    is newer than the tags it read. Model readings, uncalibrated like the other sources."""
+    out=np.zeros((len(paths),len(index)),bool); root=Path(root); path=root/IDENTITY_FILE
+    if not path.exists():return out
+    tags=root/'AUDIO_TAGS.csv'
+    if tags.exists() and path.stat().st_mtime<tags.stat().st_mtime:
+        progress(f'{IDENTITY_FILE} is older than AUDIO_TAGS.csv; run scripts/audio_identify.py --all again to use it')
+        return out
+    where={p:i for i,p in enumerate(paths)}
+    for row in read_rows(path):
+        i=where.get(relative_path(row.get('relative_path',''))); j=index.get(row.get('catid',''))
+        if i is not None and j is not None and row.get('confidence') in ('sure','likely'):out[i,j]=True
+    return out
+
+
+def sources_of(data):
+    return [s for s in ('name','label','identify') if s in data]
+
+
+def membership(data):
+    out=np.zeros(data['name'].shape,bool)
+    for s in sources_of(data):out|=data[s]
+    return out
+
+
 def build(root, out=None, prompts=False, progress=print):
     """Build source candidates only. No fitting, benchmark or model cache is required."""
     if prompts:
@@ -214,15 +243,16 @@ def build(root, out=None, prompts=False, progress=print):
     for i,path in enumerate(paths):
         for catid in taxonomy_module().weak_matches(path): names[i,index[catid]]=True
     labels=label_scores(library,taxonomy)
+    identified=identify_source(root,paths,index,progress)
     sizes,mtimes=audio_source_stamps(root,paths)
     out=Path(out) if out else root/('AUDIO_RECALL_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')+'.json')
     arrays=out.with_suffix('.npz')
     if out.exists() or arrays.exists(): raise FileExistsError(out)
     report=dict(schema=SCHEMA,arrays=arrays.name,files=n,source_stamps=source_stamps(root),
                 prompt_info={'available':False},coverage={'calibrated':False},
-                warning=WARNING,source_policy='Existing filename references and model labels; uncalibrated.')
+                warning=WARNING,source_policy='Existing filename references, model labels and sure or likely identify rows; uncalibrated.')
     immutable_npz(arrays,paths=np.array(paths),catids=np.array([r['catid'] for r in taxonomy]),
-                  name=names,label=labels>=.2,labels=labels,source_sizes=sizes,source_mtimes=mtimes)
+                  name=names,label=labels>=.2,labels=labels,identify=identified,source_sizes=sizes,source_mtimes=mtimes)
     immutable_json(out,report); progress(f'Catalogue: {n} files, uncalibrated source candidates')
     _CACHE.clear()
     return out,report
@@ -242,9 +272,10 @@ def query_catalog(root, query, precision=.9, manifest_path=None):
     merged={}
     # Old research manifests are readable, but experimental predictions and gate verdicts
     # cannot create runtime confidence. Direct source evidence stays available.
+    kinds=sources_of(data); member=membership(data)
     for j in requested:
-        for i in np.flatnonzero(data['name'][:,j]|data['label'][:,j]):
-            path=paths[i]; sources=[s for s in ('name','label') if data[s][i,j]]
+        for i in np.flatnonzero(member[:,j]):
+            path=paths[i]; sources=[s for s in kinds if data[s][i,j]]
             file_stale=False
             if 'source_sizes' in data:
                 try:
@@ -274,12 +305,12 @@ def query_catalog(root, query, precision=.9, manifest_path=None):
 def category_tree(root):
     taxonomy=taxonomy_module().load_taxonomy();loaded=load_catalog(root);counts={};parents={}
     if loaded:
-        _,data,_=loaded; membership=data['name']|data['label'];ids=data['catids'].tolist()
-        counts=dict(zip(ids,membership.sum(axis=0).tolist()))
+        _,data,_=loaded; member=membership(data);ids=data['catids'].tolist()
+        counts=dict(zip(ids,member.sum(axis=0).tolist()))
         categories={r['catid']:r['category'] for r in taxonomy}
         for parent in set(categories.values()):
             selected=[j for j,c in enumerate(ids) if categories.get(c)==parent]
-            parents[parent]=int(np.any(membership[:,selected],axis=1).sum()) if selected else 0
+            parents[parent]=int(np.any(member[:,selected],axis=1).sum()) if selected else 0
     return [dict(category=r['category'],subcategory=r['subcategory'],catid=r['catid'],count=counts.get(r['catid'],0),parent_count=parents.get(r['category'],0)) for r in taxonomy]
 
 
@@ -289,7 +320,7 @@ def boundary_sample(root,catid,n=20):
     if not loaded:return []
     _,data,catalog=loaded;ids=data['catids'].tolist()
     if catid not in ids:return []
-    j=ids.index(catid);mask=data['name'][:,j]|data['label'][:,j]
+    j=ids.index(catid);mask=membership(data)[:,j].copy()
     if 'splits' in data:mask &= data['splits']=='train'
     selected=np.flatnonzero(mask)
     # Disagreements first, deterministic and pack-spread; never claims a fitted boundary.

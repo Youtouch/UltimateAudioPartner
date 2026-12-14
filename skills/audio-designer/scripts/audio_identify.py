@@ -3,6 +3,7 @@
     python audio_identify.py FILE [FILE ...]                 # fresh: runs the tagger and CLAP on each file
     python audio_identify.py --root D:/lib "Pack/Door_03.wav"  # reuses the library's tags, fingerprints, measures
     python audio_identify.py --root D:/lib --json FILE ...
+    python audio_identify.py --root D:/lib --all             # every file: writes AUDIO_IDENTITY.csv beside the tags
     python audio_identify.py check
 
 Three independent readings are combined into one UCS category guess:
@@ -11,9 +12,14 @@ Three independent readings are combined into one UCS category guess:
   name   - UCS words in the file name (never the folder)
 "Sure" needs two readings to agree; one reading alone is "a guess". The verdict is a model's reading, not a
 listen: the measured words (short, bright, loopable...) come from the audio itself and are exact.
+
+--all saves one row per file in AUDIO_IDENTITY.csv. A category catalogue built afterwards
+(tagging/recall_tags.py build) adds the sure and likely rows as an "identify" source, so a file named
+"rec_0042.wav" can still turn up when you search for "door".
 """
 
 import argparse
+import csv
 import json
 import sys
 from functools import lru_cache
@@ -29,6 +35,9 @@ import ucs  # noqa: E402
 
 SCALE = 100.0   # CLAP's similarity-to-logit scale: softmax over categories with it gives a relative share
 TOP = 3
+IDENTITY_FILE = 'AUDIO_IDENTITY.csv'
+IDENTITY_FIELDS = ['relative_path', 'catid', 'category', 'subcategory', 'confidence', 'support', 'alternatives',
+                   'summary']
 
 
 def category_vectors(taxonomy=None):
@@ -55,6 +64,44 @@ def audio_reading(vector, catids, means):
     share = np.exp(logits) / np.exp(logits).sum()
     order = np.argsort(-share)[:8]
     return {catids[i]: float(share[i]) for i in order}
+
+
+def audio_readings(vectors, catids, means, keep=8, chunk=4096):
+    """audio_reading for many fingerprints at once (one matrix product per chunk); zero rows give {}."""
+    out = []
+    for start in range(0, len(vectors), chunk):
+        block = np.asarray(vectors[start:start + chunk], dtype='<f4')
+        sims = block @ means.T
+        top = np.argpartition(-sims, min(keep, sims.shape[1] - 1), axis=1)[:, :keep]
+        for row, vector, cols in zip(sims, block, top):
+            if not np.any(vector):
+                out.append({})
+                continue
+            logits = SCALE * (row - row.max())
+            weights = np.exp(logits)
+            share = weights / weights.sum()
+            cols = cols[np.argsort(-share[cols])]
+            out.append({catids[i]: float(share[i]) for i in cols})
+    return out
+
+
+def label_index(taxonomy):
+    """{AudioSet label: [(catid, weight)]}: label_reading's mapping turned inside out, for whole libraries."""
+    index = {}
+    for n, row in enumerate(taxonomy):
+        weight = 1.0 if row.get('audioset_relation') == 'direct' else 0.7
+        for label in row['audioset_labels']:
+            index.setdefault(label, []).append((row['catid'], weight, n))
+    return index
+
+
+def label_reading_fast(labels, index):
+    out, order = {}, {}
+    for label, value in labels.items():
+        for cid, weight, n in index.get(label, ()):
+            out[cid] = max(out.get(cid, 0.0), value * weight)
+            order[cid] = n
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1], order[kv[0]]))[:8])  # ties in taxonomy order
 
 
 def label_reading(labels, taxonomy):
@@ -145,9 +192,9 @@ def sentence(card):
     return ' '.join(parts)
 
 
-def card_for(path, labels, vector, measures, table_words, extra, catids, means, taxonomy, byid):
-    audio = audio_reading(vector, catids, means)
-    label = label_reading(labels, taxonomy)
+def card_for(path, labels, vector, measures, table_words, extra, catids, means, taxonomy, byid, audio=None, label=None):
+    audio = audio_reading(vector, catids, means) if audio is None else audio
+    label = label_reading(labels, taxonomy) if label is None else label
     try:
         name = ucs.weak_matches(path, taxonomy)
     except Exception:
@@ -233,6 +280,62 @@ def from_library(root, wanted, catids, means, taxonomy, byid, index=None):
     return cards
 
 
+def identify_all(root, index=None, progress=None):
+    """One card per library file, from saved tags and fingerprints only: no model runs on audio."""
+    from audio_search import Index
+    index = index or Index(root)
+    if 'recognised' not in index.status:  # nothing tagged yet: no need to load the text model
+        return [{'path': p, 'candidates': [], 'confidence': 'unknown', 'recognition_status': st,
+                 'summary': f'Not identified: {st}.'} for p, st in zip(index.paths, index.status)]
+    taxonomy, byid, catids, means = _categories()
+    labels_by = label_index(taxonomy)
+    audio = audio_readings(index.audio, catids, means)
+    cards = []
+    for i, path in enumerate(index.paths):
+        status = index.status[i]
+        if status != 'recognised':
+            cards.append({'path': path, 'candidates': [], 'confidence': 'unknown', 'recognition_status': status,
+                          'summary': f'Not identified: {status}.'})
+            continue
+        extra = {'recognition_status': 'recognised', 'seconds': round(float(index.seconds[i]), 2)}
+        cards.append(card_for(path, index.labels[i], None, {}, index.words(i), extra, catids, means, taxonomy, byid,
+                              audio=audio[i] if index.rows[i] >= 0 else {},
+                              label=label_reading_fast(index.labels[i], labels_by)))
+        if progress and (i + 1) % 5000 == 0:
+            progress(f'identified {i + 1} of {len(index.paths)}')
+    return cards
+
+
+def identity_rows(cards):
+    rows = []
+    for card in cards:
+        best = card['candidates'][0] if card.get('candidates') else {}
+        rows.append({'relative_path': card['path'], 'catid': best.get('catid', ''),
+                     'category': best.get('category', ''), 'subcategory': best.get('subcategory', ''),
+                     'confidence': card.get('confidence', 'unknown'), 'support': '+'.join(best.get('support', [])),
+                     'alternatives': ' '.join(c['catid'] for c in card.get('candidates', [])[1:]),
+                     'summary': card.get('summary', '')})
+    return rows
+
+
+def write_identity(root, cards, metadata_root=None):
+    """Save AUDIO_IDENTITY.csv beside the library's tags (the same read-only fallback folder when there is one)."""
+    from library_metadata import metadata_directory, write_csv_atomic
+    folder = metadata_directory(root, metadata_root)
+    path = Path(folder) / IDENTITY_FILE
+    write_csv_atomic(path, IDENTITY_FIELDS, identity_rows(cards))
+    return path
+
+
+def read_identity(folder):
+    """{relative_path: row} from AUDIO_IDENTITY.csv, or {} when the library has not been identified."""
+    path = Path(folder) / IDENTITY_FILE
+    if not path.exists():
+        return {}
+    with path.open(encoding='utf-8', newline='') as f:
+        return {r['relative_path']: r for r in csv.DictReader(f)}
+
+
 @lru_cache(maxsize=1)
 def _categories():
     taxonomy = ucs.load_taxonomy()
@@ -287,9 +390,24 @@ def main():
                                                  '"check" runs the self-test')
     parser.add_argument('--root', type=Path, help='a tagged library: reuse its tags, fingerprints and measures')
     parser.add_argument('--json', action='store_true', help='print every reading as JSON')
+    parser.add_argument('--all', action='store_true',
+                        help=f'with --root: identify every file and save {IDENTITY_FILE} (no model runs on audio)')
     a = parser.parse_args()
     if a.files == ['check']:
         return check()
+    if a.all:
+        if not a.root:
+            parser.error('--all needs --root')
+        import time
+        started = time.time()
+        cards = identify_all(a.root, progress=lambda m: print(m, file=sys.stderr, flush=True))
+        path = write_identity(a.root, cards)
+        counts = {}
+        for card in cards:
+            counts[card['confidence']] = counts.get(card['confidence'], 0) + 1
+        print(f"{len(cards)} files in {time.time() - started:.1f} s: " +
+              ', '.join(f'{counts.get(k, 0)} {k}' for k in ('sure', 'likely', 'a guess', 'unknown')))
+        return print(f'Saved {path}')
     if not a.files:
         parser.error('give at least one file')
     if a.root:

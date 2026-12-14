@@ -126,6 +126,8 @@ body { grid-template-columns:260px 1fr; }
 .wave.unavailable { display:grid; place-items:center; font-size:11px; color:var(--muted); cursor:default; background:var(--chip); }
 #inspector { position:sticky; top:60px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; min-width:0; }
 #inspector h2 { font-size:16px; margin:6px 0; overflow-wrap:anywhere; }
+.whatis { margin:10px 0 4px; font-size:13px; line-height:1.45; }
+.whatis b { display:block; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-bottom:2px; }
 .eyebrow { text-transform:uppercase; letter-spacing:.09em; color:var(--muted); font-size:10px; font-weight:650; }
 #detailwave .wave { height:72px; margin-top:15px; }
 #spectrogram { display:block; width:100%; height:148px; object-fit:fill; border-radius:5px; background:#152a2b; margin-top:8px; }
@@ -254,6 +256,7 @@ body { grid-template-columns:260px 1fr; }
     <section id="inspector" hidden aria-label="Open sound">
       <div class="eyebrow">Sound detail <button id="closedetail" class="icon" style="float:right;width:22px;height:22px" aria-label="Close sound detail">×</button></div>
       <h2 id="detailname"></h2><div class="sub" id="detailfolder"></div>
+      <p id="detailwhat" class="whatis" aria-live="polite"></p>
       <div id="detailwave"></div><div class="axis"><span>0 s</span><span id="detailduration"></span></div>
       <div class="eyebrow" style="margin-top:18px">Spectrogram · frequency over time</div>
       <img id="spectrogram" alt="Spectrogram of the open sound: frequency against time, brighter pixels mean more energy">
@@ -445,8 +448,18 @@ function openDetail(i) {
   $('#detailname').textContent = r[0].split('/').pop(); $('#detailfolder').textContent = r[1];
   $('#detailwave').innerHTML = waveSvg(r[0]); $('#detailduration').textContent = fmt(D.waveforms?.[r[0]]?.duration_s || r[3]);
   $('#spectrogram').src = versionedUrl('/api/spectrogram?p=', r[0]);
+  showIdentity(r[0]);
   $('#detailnumbers').innerHTML = ['attack_ms','decay_ms','lufs_momentary_max','true_peak_dbtp','pitch_hz','centroid_hz','crest_db']
     .map(m => numText(r,m) && `<div class="measure"><span>${esc(D.numbers[m][0])}</span><b>${esc(numText(r,m).replace(D.numbers[m][0], '').trim())}</b></div>`).filter(Boolean).join('');
+}
+let identityFor = '';
+async function showIdentity(path) {
+  identityFor = path; $('#detailwhat').innerHTML = '<b>What is it</b>Identifying…';
+  try {
+    const res = await fetch('/api/identify?p=' + encodeURIComponent(path)); const data = await res.json();
+    if (identityFor !== path) return;
+    $('#detailwhat').innerHTML = res.ok ? `<b>What is it · ${esc(data.confidence)}</b>${esc(data.summary)}` : '';
+  } catch (e) { if (identityFor === path) $('#detailwhat').innerHTML = ''; }
 }
 async function comparePicked() {
   if (picked.size < 2 || picked.size > 4) return toast('Tick two to four sounds to compare');

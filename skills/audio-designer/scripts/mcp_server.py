@@ -4,8 +4,8 @@
     claude mcp add ultimate-audio-partner -- python /path/to/skills/audio-designer/scripts/mcp_server.py --root D:/MySounds
     python scripts/mcp_server.py check                       # protocol and tool self-test on a synthetic library
 
-Tools: library_status, search_sounds, identify_sound, describe_sound, more_like_these, listen_page, get_picks,
-export_sounds. Everything runs on this computer; nothing is uploaded. The protocol is JSON-RPC 2.0, one message
+Tools: library_status, pick_sounds, search_sounds, identify_sound, identify_library, describe_sound,
+more_like_these, listen_page, get_picks, export_sounds. Everything runs on this computer; nothing is uploaded. The protocol is JSON-RPC 2.0, one message
 per line on stdin/stdout (the Model Context Protocol's stdio transport), with no extra dependency. Library code
 that prints is redirected to stderr so it can never corrupt the protocol stream.
 """
@@ -25,14 +25,17 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'tagging')]
 
 NAME = 'ultimate-audio-partner'
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 INSTRUCTIONS = (
-    'Sound library tools for someone who is not an audio specialist. Start with library_status. Search with '
-    'search_sounds: put the sound first ("a wooden door slam"), describing words second. Before telling the user what '
-    'a file is, call identify_sound and repeat its confidence honestly ("Maybe" is a guess). To let the user choose by '
-    'ear, call listen_page with your shortlist, give them the link, then call get_picks once they say they are done. '
-    'Never propose a sound the user rejected. Labels are a model\'s reading, not a listen; measured words are exact.')
+    'Sound library tools that let an agent choose sounds on its own; nobody has to listen. Start with '
+    'library_status. To choose sounds for a need, call pick_sounds with a plain brief ("short wooden door slam") and '
+    'any limits: it re-identifies and measures every candidate, drops the ones that fail, and returns checked picks '
+    'with a confidence and reasons. Deliver high and medium picks directly (export_sounds). For a low pick, try other '
+    'words or limits before delivering it, and say it is unverified. Report confidence honestly ("a guess" is a guess). '
+    'Run identify_library once after tagging so category searches also find badly named files. listen_page and '
+    'get_picks are optional polish for a user who wants to choose by ear; never require them. Never propose a sound '
+    'the user rejected. Labels are a model\'s reading; measured words are exact.')
 
 
 def _library(args, default):
@@ -60,6 +63,23 @@ TOOLS = [
      'inputSchema': {'type': 'object', 'properties': {
          'library': {'type': 'string', 'description': 'Folder of sounds (optional when the server has a default)'}}},
      'annotations': {'readOnlyHint': True}},
+    {'name': 'pick_sounds',
+     'description': 'Choose sounds for a brief with no listening step: searches, re-identifies each candidate, checks '
+                    'it against the brief (category, the sound itself, measured words such as short or loopable, '
+                    'length, loop, clipping, silence, words to avoid, no near-copies), retries with the category\'s '
+                    'own descriptions when too few pass, and returns checked picks with a confidence (high, medium, '
+                    'low), the reasons, and the rejected candidates with why. "ready" is true when every asked pick '
+                    'passed with at least medium confidence.',
+     'inputSchema': {'type': 'object', 'required': ['brief'], 'properties': {
+         'brief': {'type': 'string', 'description': 'What the sound is for, sound first: "rain on a tin roof, loopable"'},
+         'count': {'type': 'integer', 'description': 'How many different sounds (default 1, max 20)'},
+         'min_seconds': {'type': 'number', 'description': 'Shortest acceptable length'},
+         'max_seconds': {'type': 'number', 'description': 'Longest acceptable length'},
+         'loop': {'type': 'boolean', 'description': 'Only sounds measured as loopable'},
+         'avoid': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Words a pick must not mention'},
+         'exclude': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Library paths not to pick again'},
+         'library': {'type': 'string', 'description': 'Folder of sounds (optional when the server has a default)'}}},
+     'annotations': {'readOnlyHint': True}},
     {'name': 'search_sounds',
      'description': 'Find sounds by description, e.g. "short wooden door slam" or "rain on a tin roof, loopable". '
                     'Put the sound first and describing words after. A UCS category word ("footsteps", "UI click") '
@@ -78,6 +98,13 @@ TOOLS = [
          'paths': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Files to identify (max 50)'},
          'library': {'type': 'string', 'description': 'Folder of sounds, for library paths'}}},
      'annotations': {'readOnlyHint': True}},
+    {'name': 'identify_library',
+     'description': 'Identify every tagged file in the library at once (no model runs on the audio; about 12 s for '
+                    '35,000 files), save AUDIO_IDENTITY.csv and rebuild the category catalogue, so category searches '
+                    'and pick_sounds also find files whose names say nothing. Run it after tagging.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'library': {'type': 'string', 'description': 'Folder of sounds (optional when the server has a default)'}}},
+     'annotations': {'readOnlyHint': False, 'destructiveHint': False}},
     {'name': 'describe_sound',
      'description': 'Measure audio files exactly, without any model: length, attack, loudness, brightness, pitch, '
                     'events, loop seam, and plain words for them.',
@@ -210,6 +237,38 @@ class Tools:
             return self._service().run({'command': 'identify', 'root': str(root), 'paths': paths})
         taxonomy, byid, catids, means = audio_identify._categories()
         return audio_identify.fresh([Path(p) for p in paths], catids, means, taxonomy, byid)
+
+    def pick_sounds(self, args):
+        root = _library(args, self.default)
+        brief = str(args.get('brief') or '').strip()
+        if not brief:
+            raise ValueError('Give a brief, e.g. "short wooden door slam"')
+
+        def number(key):
+            value = args.get(key)
+            return float(value) if isinstance(value, (int, float)) and value > 0 else None
+        exclude = self._resolve(root, [str(p) for p in args.get('exclude') or []]) if args.get('exclude') else []
+        return self._service().run({'command': 'pick', 'root': str(root), 'brief': brief,
+                                    'count': _int(args.get('count'), 1, 1, 20), 'min_seconds': number('min_seconds'),
+                                    'max_seconds': number('max_seconds'), 'loop': bool(args.get('loop')),
+                                    'avoid': [str(w) for w in args.get('avoid') or []], 'exclude': exclude})
+
+    def identify_library(self, args):
+        import audio_identify
+        import recall_tags
+        root = _library(args, self.default)
+        started = time.time()
+        index = self._service().index(root)
+        cards = audio_identify.identify_all(root, index=index)
+        path = audio_identify.write_identity(root, cards, metadata_root=index.metadata_root)
+        counts = {}
+        for card in cards:
+            counts[card['confidence']] = counts.get(card['confidence'], 0) + 1
+        catalogue = None
+        if index.metadata_root == root and (root / 'AUDIO_TAGS.csv').exists():
+            catalogue = str(recall_tags.build(root, progress=lambda m: None)[0])
+        return {'files': len(cards), 'seconds': round(time.time() - started, 1), 'confidence': counts,
+                'saved': str(path), 'catalogue': catalogue or 'not rebuilt (the library is not tagged here yet)'}
 
     def describe_sound(self, args):
         import numpy as np
@@ -447,7 +506,7 @@ def check():
             call('notifications/initialized', notify=True)
             assert call('ping')['result'] == {}
             names = [t['name'] for t in call('tools/list')['result']['tools']]
-            assert names == [t['name'] for t in TOOLS] and len(names) == 8, names
+            assert names == [t['name'] for t in TOOLS] and len(names) == 10, names
             for t in TOOLS:
                 assert t['description'] and t['inputSchema']['type'] == 'object', t['name']
             assert call('nope')['error']['code'] == -32601
@@ -465,6 +524,11 @@ def check():
             assert failed and 'does not exist' in bad['error'], bad
             empty, failed = tool('search_sounds', query='  ')
             assert failed and 'query' in empty['error']
+            empty, failed = tool('pick_sounds', brief='')
+            assert failed and 'brief' in empty['error']
+            whole, failed = tool('identify_library')
+            assert not failed and whole['files'] == 4 and whole['confidence'] == {'unknown': 4}, whole
+            assert Path(whole['saved']).name == 'AUDIO_IDENTITY.csv' and Path(whole['saved']).exists(), whole
 
             # A listen page: list file, browser link, and picks read back from the user's verdicts.
             page, failed = tool('listen_page', paths=['click_1', 'rain_loop'], title='Menu clicks', open=False)
@@ -502,7 +566,7 @@ def check():
         finally:
             proc.stdin.close()
             proc.wait(timeout=20)
-    print('mcp_server check: PASS (protocol, 8 tools, listen page round trip, export)')
+    print('mcp_server check: PASS (protocol, 10 tools, bulk identify, listen page round trip, export)')
 
 
 def main():

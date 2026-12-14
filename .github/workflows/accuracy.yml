@@ -1,0 +1,100 @@
+# Scores sound identification and automatic picks with the real models on ESC-50 (2,000 labelled clips),
+# so accuracy is measured without anyone listening. Run it from the Actions tab, or let a pull request that
+# touches identification run it. Results: the job summary and the "accuracy" artifact.
+name: Accuracy
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Files per class for the identify score (0 = all 40)'
+        default: '0'
+  pull_request:
+    paths:
+      - 'skills/audio-designer/scripts/audio_identify.py'
+      - 'skills/audio-designer/scripts/audio_pick.py'
+      - 'skills/audio-designer/scripts/audio_search.py'
+      - 'skills/audio-designer/scripts/audio_tag.py'
+      - 'skills/audio-designer/tagging/ucs.py'
+      - 'skills/audio-designer/tagging/ucs_mapping.json'
+      - 'tools/bench/**'
+      - '.github/workflows/accuracy.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accuracy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      UAP_SERVICE: 'off'
+      UAP_CACHE: ${{ github.workspace }}/.uapcache
+      HF_HOME: ${{ github.workspace }}/.hf
+      TOKENIZERS_PARALLELISM: 'false'
+      LIMIT: ${{ github.event.inputs.limit || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install FFmpeg and the Python requirements (CPU PyTorch)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+
+      - name: Restore models and the dataset
+        uses: actions/cache@v4
+        with:
+          path: |
+            .hf
+            .uapcache
+            ESC-50-master
+          key: accuracy-models-esc50-v1
+
+      - name: Download ESC-50
+        run: |
+          if [ ! -f ESC-50-master/meta/esc50.csv ]; then
+            curl -sSL -o esc50.zip https://github.com/karoldvl/ESC-50/archive/refs/heads/master.zip
+            unzip -q esc50.zip && rm esc50.zip
+          fi
+          ls ESC-50-master/audio | wc -l
+
+      - name: Score identification (fresh files, names hidden)
+        run: |
+          python tools/bench/identify_bench.py --esc50 ESC-50-master --limit "$LIMIT" --out identify.json > identify-summary.json
+
+      - name: Tag ESC-50 as a library
+        run: |
+          S=skills/audio-designer
+          rm -rf ESC-50-master/audio/AUDIO_*   # never reuse tags a cached earlier run left behind
+          python $S/scripts/audio_tag.py tag --root ESC-50-master/audio
+          python $S/scripts/audio_describe.py describe --root ESC-50-master/audio
+          python $S/scripts/audio_identify.py --root ESC-50-master/audio --all
+          python $S/tagging/recall_tags.py build --root ESC-50-master/audio --out ESC-50-master/audio/AUDIO_RECALL_ci.json
+
+      - name: Score automatic picks
+        run: python tools/bench/pick_bench.py --esc50 ESC-50-master --out picks.json > picks-summary.json
+
+      - name: Write the summary
+        if: always()
+        run: python tools/bench/accuracy_summary.py identify-summary.json picks-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: accuracy
+          path: |
+            identify.json
+            picks.json
+            identify-summary.json
+            picks-summary.json
