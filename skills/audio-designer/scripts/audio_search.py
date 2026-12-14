@@ -373,14 +373,16 @@ def rank_like(index, approved, rejected=None, skip=(), avoid=None, min_seconds=0
     out, seen = [], set()
     for i in np.argsort(-score):
         base = index.paths[i].rsplit('/', 1)[-1].rsplit('.', 1)[0].lower()  # a WAV and its MP3 copy are one result
-        if i in skip or base in seen or index.seconds[i] < min_seconds or index.rows[i] < 0:
+        if i in skip or base in seen or index.seconds[i] < min_seconds:
             continue
         if pattern and (pattern.search(index.label_text[i]) or pattern.search(index.paths[i])):
             continue
         seen.add(base)
-        out.append({'path': index.paths[i], 'score': round(float(score[i]), 3), 'approved': round(float(sim_a[i].mean()), 3),
-                    'seconds': round(float(index.seconds[i]), 1), 'labels': index.label_text[i].split(' 0-')[0][:120],
-                    'words': index.words(i)})
+        row = {'path': index.paths[i], 'score': round(float(score[i]), 3), 'approved': round(float(sim_a[i].mean()), 3),
+               'seconds': round(float(index.seconds[i]), 1), 'labels': index.label_text[i].split(' 0-')[0][:120]}
+        if hasattr(index, 'words'):
+            row['words'] = index.words(i)
+        out.append(row)
         if len(out) == top:
             break
     return out

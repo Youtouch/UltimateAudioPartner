@@ -5,7 +5,7 @@
     python scripts/mcp_server.py check                       # protocol and tool self-test on a synthetic library
 
 Tools: library_status, pick_sounds, pick_sound_list, search_sounds, identify_sound, identify_library, describe_sound,
-more_like_these, find_similar, listen_page, get_picks, export_sounds. Everything runs on this computer; nothing is uploaded. The protocol is JSON-RPC 2.0, one message
+more_like_these, find_similar, listen_page, get_picks, export_sounds, make_loop, make_variations. Everything runs on this computer; nothing is uploaded. The protocol is JSON-RPC 2.0, one message
 per line on stdin/stdout (the Model Context Protocol's stdio transport), with no extra dependency. Library code
 that prints is redirected to stderr so it can never corrupt the protocol stream.
 """
@@ -35,6 +35,8 @@ INSTRUCTIONS = (
     'with a confidence and reasons. Deliver high and medium picks directly (export_sounds). For a low pick, try other '
     'words or limits before delivering it, and say it is unverified. When exporting, give each need its own event '
     '(event="door_open") so its picks become variations of one game sound; for a Godot project add engine="godot". '
+    'When the library has a bed but no loop, make_loop makes one; when a one-shot needs more variations than the '
+    'library has, make_variations makes them. Both check their results; deliver only ok ones. '
     'Report confidence honestly ("a guess" is a guess). '
     'Run identify_library once after tagging so category searches also find badly named files. listen_page and '
     'get_picks are optional polish for a user who wants to choose by ear; never require them. Never propose a sound '
@@ -179,6 +181,26 @@ TOOLS = [
          'engine': {'type': 'string', 'enum': ['none', 'godot'],
                     'description': 'godot: also write one AudioStreamRandomizer .tres per event (out must be inside '
                                    'the Godot project)'},
+         'library': {'type': 'string'}}},
+     'annotations': {'readOnlyHint': False, 'destructiveHint': False}},
+    {'name': 'make_loop',
+     'description': 'Make a seamless loop from a library sound that does not loop (rain, wind, room tone, engine): '
+                    'keeps the steadiest part and crossfades its end into its start. The result is checked by '
+                    'machine (seam, level, clipping); ok false means it could not loop, with the reason.',
+     'inputSchema': {'type': 'object', 'required': ['file', 'out'], 'properties': {
+         'file': {'type': 'string', 'description': 'Library path, or a unique part of one'},
+         'out': {'type': 'string', 'description': 'Full path of the folder to write to (outside the library)'},
+         'seconds': {'type': 'number', 'description': 'Length of the section to loop (default: all of it)'},
+         'library': {'type': 'string'}}},
+     'annotations': {'readOnlyHint': False, 'destructiveHint': False}},
+    {'name': 'make_variations',
+     'description': 'Make variations of a one-shot (footstep, impact, UI click) so a game never repeats the same '
+                    'file: small pitch, tone and level changes, each checked for clipping, level and being distinct.',
+     'inputSchema': {'type': 'object', 'required': ['file', 'out'], 'properties': {
+         'file': {'type': 'string', 'description': 'Library path, or a unique part of one'},
+         'out': {'type': 'string', 'description': 'Full path of the folder to write to (outside the library)'},
+         'count': {'type': 'integer', 'minimum': 1, 'maximum': 12, 'description': 'Default 4'},
+         'semitones': {'type': 'number', 'description': 'Widest pitch shift either way (default 2)'},
          'library': {'type': 'string'}}},
      'annotations': {'readOnlyHint': False, 'destructiveHint': False}},
 ]
@@ -410,6 +432,26 @@ class Tools:
             result['godot'] = sorted(f'{r["event"]}.tres' for r in {r['event']: r for r in rows}.values())
         return result
 
+    def make_loop(self, args):
+        import audio_make
+        root, out = self._made(args)
+        file = self._resolve(root, [str(args.get('file') or '')])[0]
+        seconds = args.get('seconds')
+        return audio_make.loop(root, file, out, float(seconds) if seconds else None)
+
+    def make_variations(self, args):
+        import audio_make
+        root, out = self._made(args)
+        file = self._resolve(root, [str(args.get('file') or '')])[0]
+        return audio_make.variations(root, file, out, int(args.get('count') or 4), float(args.get('semitones') or 2.0))
+
+    def _made(self, args):
+        root = _library(args, self.default)
+        out = Path(str(args.get('out') or '')).expanduser()
+        if not out.is_absolute():
+            raise ValueError('Give the full path of the folder to write to')
+        return root, out
+
     # ------------------------------------------------------------------------------------------- helpers
 
     @staticmethod
@@ -568,7 +610,7 @@ def check():
             call('notifications/initialized', notify=True)
             assert call('ping')['result'] == {}
             names = [t['name'] for t in call('tools/list')['result']['tools']]
-            assert names == [t['name'] for t in TOOLS] and len(names) == 12, names
+            assert names == [t['name'] for t in TOOLS] and len(names) == 14, names
             for t in TOOLS:
                 assert t['description'] and t['inputSchema']['type'] == 'object', t['name']
             assert call('nope')['error']['code'] == -32601
@@ -628,6 +670,12 @@ def check():
                                  engine='godot')
             assert not failed and godot['godot'] == ['click.tres'], godot
             assert 'res://sfx/click_' in (Path(d) / 'proj/sfx/click.tres').read_text(encoding='utf-8')
+            made, failed = tool('make_loop', file='rain_loop', out=str(Path(d) / 'made'))
+            assert not failed and made['ok'] and Path(made['file']).exists(), made
+            varied, failed = tool('make_variations', file='click_1', out=str(Path(d) / 'made'), count=3)
+            assert not failed and varied['ok'] and len(varied['variations']) == 3, varied
+            inside, failed = tool('make_loop', file='rain_loop', out=str(root / 'made'))
+            assert failed and 'outside the library' in inside['error'], inside
             relative, failed = tool('export_sounds', paths=['click_1'], out='game')
             assert failed and 'full path' in relative['error']
 
@@ -638,7 +686,7 @@ def check():
         finally:
             proc.stdin.close()
             proc.wait(timeout=20)
-    print('mcp_server check: PASS (protocol, 12 tools, bulk identify, listen page round trip, export)')
+    print('mcp_server check: PASS (protocol, 14 tools, bulk identify, listen page round trip, export, loop, variations)')
 
 
 def main():

@@ -298,9 +298,10 @@ For Claude Desktop, add this to its MCP configuration file
 ~~~
 
 Use the Python of the environment where you installed requirements.txt. The
-agent gets twelve tools: library_status, pick_sounds, pick_sound_list,
+agent gets fourteen tools: library_status, pick_sounds, pick_sound_list,
 search_sounds, identify_sound, identify_library, describe_sound,
-more_like_these, find_similar, listen_page, get_picks and export_sounds. The agent can do the whole job without you: it
+more_like_these, find_similar, listen_page, get_picks, export_sounds,
+make_loop and make_variations. The agent can do the whole job without you: it
 asks pick_sounds for checked picks, then exports them. If you want the last bit
 of polish, listen_page opens your browser on just its picks; press A to like or
 R to reject and the agent reads them with get_picks. Sounds you reject are never
@@ -355,6 +356,23 @@ ranks the library by how close each file sounds to a clip that is not in it:
 a capture from a game, a sound found online, a temp track. It compares audio
 fingerprints, not names. Agents use find_similar. Measured **2026-12-14**:
 0.6 s once the service is warm.
+
+### Make a loop or more variations
+
+~~~bash
+python skills/audio-designer/scripts/audio_make.py loop --root "/path/to/MySounds" --file "Rain/Rain Medium 03.wav" --out "/path/to/Made"
+python skills/audio-designer/scripts/audio_make.py vary --root "/path/to/MySounds" --file "Foley/Footstep Gravel 01.wav" --out "/path/to/Made" --count 5
+~~~
+
+`loop` turns a sound that does not repeat cleanly (rain, wind, room tone, an
+engine) into a seamless loop: it keeps the steadiest part and crossfades the
+end into the start. `vary` makes a one-shot into several, with small pitch,
+tone and level changes, so a game does not play the same footstep twice in a
+row. Each result is checked by machine before it is written: the loop must pass
+the same seam check as the **loopable** word, and every variation must be
+unclipped, at or under −1 dBTP, and audibly different from the others. A sound
+that cannot loop (one strong hit) is refused with the reason. Agents use
+make_loop and make_variations. Originals are never changed.
 
 ### Name every file by category at once
 
