@@ -33,7 +33,7 @@ sys.path.insert(0, str(HERE.parent / 'tagging'))
 import audio_describe  # noqa: E402
 import ucs  # noqa: E402
 
-UNHEARD_MIN = 0.15   # the tagger heard something at least this clearly...
+UNHEARD_MIN = 0.2    # the tagger heard something at least this clearly...
 UNHEARD_FACTOR = 0.3  # ...so an audio-only family it did not hear at all counts this much
 SCALE = 100.0   # CLAP's similarity-to-logit scale: softmax over categories with it gives a relative share
 TOP = 3
@@ -119,18 +119,25 @@ def label_reading(labels, taxonomy):
     return dict(sorted(out.items(), key=lambda kv: -kv[1])[:8])
 
 
-def combine(audio, label, name, byid):
+def heard_families(labels, taxonomy):
+    """Every family any tagger label maps to, however many subcategories a broad label ('Vehicle') fills first."""
+    index = _label_index(taxonomy)
+    return {taxonomy[n]['category'] for label in labels for _, _, n in index.get(label, ())}
+
+
+def combine(audio, label, name, byid, heard=None):
     """Rank candidate subcategories and say how many readings back the winner."""
     candidates = set(audio) | set(label) | set(name)
     top_label = max(label.values(), default=0.0)
-    label_families = {byid[c]['category'] for c in label}
+    label_families = {byid[c]['category'] for c in label} if heard is None else heard
     rows = []
     for cid in candidates:
         score = audio.get(cid, 0.0) + (0.8 * label.get(cid, 0.0) / top_label if top_label else 0.0) + (0.6 if cid in name else 0.0)
         if (top_label >= UNHEARD_MIN and cid not in label and cid not in name
                 and byid[cid]['category'] not in label_families):
             # The audio reading alone, for a family the tagger did not hear at all while it heard something
-            # clearly: on layered scenes this was the main source of wrong first answers (71% -> 84% right).
+            # clearly: on layered scenes this was the main source of wrong first answers (71% -> 85% right), and
+            # it helps single sounds too (ESC-50 top1 63.8% -> 65.4% in replay of logged readings).
             score *= UNHEARD_FACTOR
         rows.append((score, cid))
     rows.sort(reverse=True)
@@ -265,7 +272,7 @@ def card_for(path, labels, vector, measures, table_words, extra, catids, means, 
         name = ucs.weak_matches(path, taxonomy)
     except Exception:
         name = set()
-    candidates = combine(audio, label, name, byid)
+    candidates = combine(audio, label, name, byid, heard_families(labels, taxonomy) if labels else None)
     card = {'path': str(path), 'candidates': candidates, 'labels': dict(list(labels.items())[:5]),
             'words': table_words, 'seconds': measures.get('sound_s') or extra.get('seconds'),
             'readings': {'audio': {k: round(v, 3) for k, v in list(audio.items())[:TOP]},
