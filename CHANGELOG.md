@@ -5,6 +5,7 @@ Changes are grouped by capability, newest first within each group. Dates and com
 ## Unreleased
 
 - Categories: a leftover word that names a sibling subcategory now narrows the match, so "car horn" is VEHICLES › HORN (not CAR), "glass breaking" is GLASS › BREAK and "door wood knock" is DOORS › KNOCK. On ESC-50 these classes scored near zero before.
+- Identify: a "likely" answer now names the family first ("Most likely Doors, perhaps Wood or Knock"), and in search it vouches for the whole family. On ESC-50, likely answers had the right family 91% of the time and the right subcategory 13%.
 - Making: `audio_make.py loop` makes a seamless loop from a sound that does not loop, and `vary` makes checked variations of a one-shot; agents use `make_loop` and `make_variations`, and `pick_sounds` lists them as next steps when the right sound does not loop or too few takes passed.
 - Accuracy: the workflow also compares the search model (LAION CLAP) with GLAP on ESC-50 (`tools/bench/embed_compare.py`): zero-shot labelling and search precision.
 - Export: files are grouped into game events (`--event`); SOUND_EVENTS.json lists each event's variations, and `--engine godot` writes a Godot 4 AudioStreamRandomizer resource per event.
