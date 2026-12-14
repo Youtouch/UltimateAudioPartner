@@ -106,10 +106,14 @@ def main():
                       sound_browser.Library(root).waveform('quiet.wav')['peaks'] == wave['peaks'])
             # The first list may need to fill one missing cache; warm it and prove subsequent lists never decode.
             for sound in root.glob('*.wav'):lib.waveform(sound.name)
+            sounds = ['quiet.wav','loud.wav','event.wav','silent.wav','stereo.wav']
             with patch.object(audio_visuals, '_analyse', side_effect=AssertionError('list decoded unchanged file')):
                 status, payload = request('/api/data')
-            check('list carries cached row waveforms without source decoding', status == 200
-                  and set(payload['waveforms']) == {'quiet.wav','loud.wav','event.wav','silent.wav','stereo.wav'} and cache.stat().st_mtime_ns == stamp)
+                batch_status, batch = request('/api/waveforms', {'paths': sounds + ['missing.wav']})
+            check('list opens without reading previews; one batch returns cached row waveforms without decoding',
+                  status == 200 and payload['waveforms'] == {} and batch_status == 200
+                  and all(len(batch[s]['peaks']) == 128 for s in sounds) and 'error' in batch['missing.wav']
+                  and batch['quiet.wav']['peaks'] == wave['peaks'] and cache.stat().st_mtime_ns == stamp)
             original = (root / 'quiet.wav').stat()
             sf.write(root / 'quiet.wav', tone * .2, sr, subtype='FLOAT')
             os.utime(root / 'quiet.wav', ns=(original.st_atime_ns, original.st_mtime_ns + 1000000))

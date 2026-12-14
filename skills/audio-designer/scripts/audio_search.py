@@ -489,23 +489,52 @@ def main():
     a = parser.parse_args()
     if a.cmd == 'check':
         return check()
+    if a.cmd in ('find', 'like'):
+        import search_service
+        request = {'command': a.cmd, 'root': str(a.root.resolve())}
+        if a.cmd == 'find':
+            request.update(query=a.query, top=a.top, precision=a.precision)
+        else:
+            request.update(approved=a.approved, rejected=a.rejected, avoid=a.avoid, min_seconds=a.min_seconds, top=a.top)
+        answer = search_service.ask(request)
+        if answer is not None:
+            return print(json.dumps(answer, indent=1))
     if a.cmd == 'find':
-        category = category_search(a.root, a.query, a.precision)
-        if category is not None:
-            return print(json.dumps(category, indent=1))
+        return print(json.dumps(find_json(a.root, a.query, a.top, a.precision), indent=1))
     index = Index(a.root)
     if a.cmd == 'names':
         return print(f'{len(index.names)} names embedded, cache at {a.root / "AUDIO_NAMES_clap.npz"}')
     if a.cmd == 'like':
         return print(json.dumps(like(index, a.approved, a.rejected, a.avoid, a.min_seconds, a.top), indent=1))
-    results, wanted = index.find(a.query, a.top * 2)  # room for the copies collapsed below
+
+
+def find_json(root, query, top=20, precision=.9, index=None):
+    """What `find` prints: the whole category set for a category word, else the fused ranking.
+    `index` may be a callable returning an already loaded Index (the search service keeps one)."""
+    root = Path(root)
+    category = category_search(root, query, precision)
+    if category is not None:
+        return category
+    index = index() if callable(index) else (index or Index(root))
+    results, wanted = index.find(query, top * 2)  # room for the copies collapsed below
     groups = {}
-    if (a.root / 'AUDIO_GROUPS.csv').exists():
-        with (a.root / 'AUDIO_GROUPS.csv').open(encoding='utf-8', newline='') as f:
+    if (root / 'AUDIO_GROUPS.csv').exists():
+        with (root / 'AUDIO_GROUPS.csv').open(encoding='utf-8', newline='') as f:
             groups = {r['relative_path']: r for r in csv.DictReader(f)}
-    results = collapse_duplicates(results, groups, a.top)
-    text, filters = index.parse(a.query)
-    print(json.dumps({'sound': text, 'filters': filters, 'labels_used': wanted, 'results': results}, indent=1))
+    results = collapse_duplicates(results, groups, top)
+    text, filters = index.parse(query)
+    return {'sound': text, 'filters': filters, 'labels_used': wanted, 'results': results}
+
+
+def demo_library(root):
+    from demo_metadata import read_demo
+    return bool(read_demo(Path(root)))
+
+
+def warm_models():
+    """Load what a word search needs, so the first real query does not pay for it."""
+    from audio_tag import embed_text
+    embed_text(['warm up'])
 
 
 if __name__ == '__main__':

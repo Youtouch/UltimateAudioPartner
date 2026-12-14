@@ -122,6 +122,7 @@ body { grid-template-columns:260px 1fr; }
 .wave { position:relative; display:block; height:42px; width:100%; color:var(--accent); background:var(--accent-soft); border-radius:5px; overflow:hidden; cursor:crosshair; }
 .wave svg { display:block; width:100%; height:100%; }
 .wavehead { position:absolute; top:0; bottom:0; left:0; width:2px; background:var(--text); pointer-events:none; }
+.wave.pending { cursor:default; opacity:.5; }
 .wave.unavailable { display:grid; place-items:center; font-size:11px; color:var(--muted); cursor:default; background:var(--chip); }
 #inspector { position:sticky; top:60px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; min-width:0; }
 #inspector h2 { font-size:16px; margin:6px 0; overflow-wrap:anywhere; }
@@ -372,6 +373,7 @@ function evidenceHtml(row) {
 }
 function waveSvg(path) {
   const w = D.waveforms?.[path];
+  if (!w) return `<div class="wave pending" data-wave-path="${esc(path)}" data-wave-pending="1" aria-label="Loading preview"></div>`;
   if (!w?.peaks?.length) return '<div class="wave unavailable">Preview unavailable</div>';
   const lines = w.peaks.map((p, k) => { const x = (k + .5) * 256 / w.peaks.length, y = Math.max(.6, p * 22); return `M${x.toFixed(2)},${(24-y).toFixed(2)}v${(2*y).toFixed(2)}`; }).join('');
   return `<div class="wave" data-wave-path="${esc(path)}" role="slider" tabindex="0" aria-label="Seek ${esc(path.split('/').pop())}" aria-valuemin="0" aria-valuemax="${w.duration_s}" aria-valuenow="0"><svg viewBox="0 0 256 48" preserveAspectRatio="none" aria-hidden="true"><path d="${lines}" stroke="currentColor" stroke-width="1.2"/></svg><i class="wavehead" hidden></i></div>`;
@@ -398,6 +400,25 @@ function updatePlayheads() {
       head.style.left = Math.min(100, audio.currentTime / duration * 100) + '%';
       w.setAttribute('aria-valuenow', audio.currentTime.toFixed(2));
     }
+  });
+}
+// Row previews arrive in one request per page of rows, so the list opens before any preview is read.
+async function loadWaves(paths) {
+  const wanted = [...new Set(paths)].filter(p => !D.waveforms[p]);
+  if (!wanted.length) return;
+  const loaded = D;
+  try {
+    const res = await fetch('/api/waveforms', {method:'POST', body:JSON.stringify({paths:wanted})});
+    const data = await res.json();
+    if (!res.ok || loaded !== D) return;
+    for (const p of wanted) {
+      const w = data[p];
+      D.waveforms[p] = w && !w.error ? w : {source_stamp:'unavailable:' + Date.now()};
+    }
+  } catch(e) { return; }
+  document.querySelectorAll('[data-wave-pending]').forEach(el => {
+    const p = el.dataset.wavePath;
+    if (D.waveforms[p]) el.outerHTML = waveSvg(p);
   });
 }
 // POLISH HELPERS END
@@ -633,6 +654,7 @@ function more() {
   const next = filtered.slice(shown, shown + 100);
   $('#list').insertAdjacentHTML('beforeend', next.map(rowHtml).join(''));
   shown += next.length;
+  loadWaves(next.map(i => D.rows[i][0]));
   if (!filtered.length) $('#list').innerHTML = '<div class="empty">No sounds match. Loosen a filter or lower the tag strength.</div>';
 }
 new IntersectionObserver(e => { if (e[0].isIntersecting && D && shown < filtered.length) more(); }, { rootMargin: '600px' }).observe($('#more'));
