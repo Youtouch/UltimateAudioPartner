@@ -264,7 +264,7 @@ class Index:
         label = np.array([max([s * lab.get(n, 0.0) for n, s in wanted.items()] or [0.0]) for lab in self.labels])
         return {'audio': audio, 'name': name, 'label': label}, wanted, {'audio': 1.0, 'name': 1.0, 'label': weight}
 
-    part_mode = 'label_min'  # how parts of a layered description combine: 'label_min', 'label_sum', 'min', 'sum', 'off'
+    part_mode = 'label_sum'  # how parts of a layered description combine: 'label_min', 'label_sum', 'min', 'sum', 'off'
     part_k = RRF_K
     part_weight = 1.0
 

@@ -260,10 +260,9 @@ def search(a):
     from audio_search import Index
     index = Index(a.scenes / 'audio')
     truth = {s['filename']: set(s['sources'].split()) for s in scenes(a.scenes)}
-    variants = {'off': ('off', 60, 1.0), 'sum': ('sum', 60, 2.0), 'min': ('min', 60, 1.0),
-                'label_min_0.5': ('label_min', 60, 0.5), 'label_min_1': ('label_min', 60, 1.0),
-                'label_min_2': ('label_min', 60, 2.0), 'label_sum_0.5': ('label_sum', 60, 0.5),
-                'label_sum_1': ('label_sum', 60, 1.0)}
+    variants = {'off': ('off', 60, 1.0), 'label_sum_1': ('label_sum', 60, 1.0), 'label_sum_1.5': ('label_sum', 60, 1.5),
+                'label_sum_2': ('label_sum', 60, 2.0), 'label_sum_3': ('label_sum', 60, 3.0),
+                'label_sum_2_k20': ('label_sum', 20, 2.0)}
     compare = {}
     for label, (mode, k, weight) in variants.items():  # the same queries under each way of combining parts
         index.part_mode, index.part_k, index.part_weight = mode, k, weight
