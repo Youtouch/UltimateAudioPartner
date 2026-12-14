@@ -104,7 +104,7 @@ jobs:
 
   models:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       UAP_SERVICE: 'off'
       HF_HOME: ${{ github.workspace }}/.hf
@@ -131,7 +131,8 @@ jobs:
           path: |
             .hf
             ESC-50-master
-          key: accuracy-glap-esc50-v1
+            ~/.cache/torch/hub/checkpoints
+          key: accuracy-glap-esc50-v2
 
       - name: Download ESC-50
         run: |
