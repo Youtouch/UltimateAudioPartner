@@ -87,21 +87,45 @@ def audio_readings(vectors, catids, means, keep=8, chunk=4096):
     return out
 
 
+MORE_MAPPINGS = Path(ucs.__file__).resolve().parent / 'audioset_more.json'
+
+
+def more_mappings():
+    """[(AudioSet label, catids, relation)] the tagger often outputs that the official UCS mapping leaves out
+    ('Vacuum cleaner', 'Crowing, cock-a-doodle-doo', 'Fixed-wing aircraft, airplane'), from audioset_more.json."""
+    if not MORE_MAPPINGS.exists():
+        return []
+    data = json.loads(MORE_MAPPINGS.read_text(encoding='utf-8'))
+    return [(m['label'], m['catids'], m['relation']) for m in data['mappings']]
+
+
 def label_index(taxonomy):
-    """{AudioSet label: [(catid, weight)]}: label_reading's mapping turned inside out, for whole libraries."""
+    """{AudioSet label: [(catid, weight, taxonomy position)]}: which subcategories each tagger label names."""
     index = {}
     for n, row in enumerate(taxonomy):
         weight = 1.0 if row.get('audioset_relation') == 'direct' else 0.7
         for label in row['audioset_labels']:
             index.setdefault(label, []).append((row['catid'], weight, n))
+    where = {row['catid']: n for n, row in enumerate(taxonomy)}
+    for label, catids, relation in more_mappings():
+        have = {c for c, _, _ in index.get(label, ())}
+        for cid in catids:
+            if cid in where and cid not in have:
+                index.setdefault(label, []).append((cid, 1.0 if relation == 'direct' else 0.7, where[cid]))
     return index
+
+
+BROAD_LABEL = 6      # a tagger label naming more subcategories than this ('Vehicle', 'Mechanisms') is broad...
+BROAD_FACTOR = 0.3   # ...and counts this much: it names a family, not which sound in it
 
 
 def label_reading_fast(labels, index):
     out, order = {}, {}
     for label, value in labels.items():
-        for cid, weight, n in index.get(label, ()):
-            out[cid] = max(out.get(cid, 0.0), value * weight)
+        hits = index.get(label, ())
+        broad = BROAD_FACTOR if len(hits) > BROAD_LABEL else 1.0
+        for cid, weight, n in hits:
+            out[cid] = max(out.get(cid, 0.0), value * weight * broad)
             order[cid] = n
     return dict(sorted(out.items(), key=lambda kv: (-kv[1], order[kv[0]]))[:8])  # ties in taxonomy order
 
@@ -109,20 +133,18 @@ def label_reading_fast(labels, index):
 def label_reading(labels, taxonomy):
     """{catid: score}: the strongest tagger label each subcategory's mapping names (direct mappings count fully,
     approximate ones at 0.7)."""
-    out = {}
     if not labels:
-        return out
-    for row in taxonomy:
-        hits = [labels[x] for x in row['audioset_labels'] if x in labels]
-        if hits:
-            out[row['catid']] = max(hits) * (1.0 if row.get('audioset_relation') == 'direct' else 0.7)
-    return dict(sorted(out.items(), key=lambda kv: -kv[1])[:8])
+        return {}
+    return label_reading_fast(labels, _label_index(taxonomy))
 
 
 def heard_families(labels, taxonomy):
     """Every family any tagger label maps to, however many subcategories a broad label ('Vehicle') fills first."""
     index = _label_index(taxonomy)
     return {taxonomy[n]['category'] for label in labels for _, _, n in index.get(label, ())}
+
+
+_ORDER = {}
 
 
 def combine(audio, label, name, byid, heard=None):
@@ -140,7 +162,8 @@ def combine(audio, label, name, byid, heard=None):
             # it helps single sounds too (ESC-50 top1 63.8% -> 65.4% in replay of logged readings).
             score *= UNHEARD_FACTOR
         rows.append((score, cid))
-    rows.sort(reverse=True)
+    order = _ORDER.get(id(byid)) or _ORDER.setdefault(id(byid), {c: n for n, c in enumerate(byid)})
+    rows.sort(key=lambda r: (-r[0], -audio.get(r[1], 0.0), order.get(r[1], 0)))  # ties: the audio, then taxonomy order
     if not rows:
         return []
     audio_top = set(list(audio)[:TOP])
@@ -430,6 +453,14 @@ def check():
     doors = [r['catid'] for r in taxonomy if r['category'] == 'DOORS']
     other = next(r['catid'] for r in taxonomy if r['category'] == 'WATER')
     assert len(doors) >= 2, doors
+    index = label_index(taxonomy)
+    assert ('MACHAppl', 1.0) in [(c, w) for c, w, _ in index['Vacuum cleaner']], index.get('Vacuum cleaner')
+    assert all(c in byid for _, catids, _ in more_mappings() for c in catids)
+    # A broad label ('Vehicle', 15 subcategories) counts less than one naming the sound ('Fixed-wing aircraft').
+    plane = label_reading({'Vehicle': 0.88, 'Fixed-wing aircraft, airplane': 0.79}, taxonomy)
+    assert next(iter(plane)).startswith('AERO'), plane
+    best = combine({}, plane, set(), byid)[0]['catid']
+    assert best.startswith('AERO'), best
     a, b = doors[0], doors[1]
     # Audio and name agree: sure.
     c = combine({a: 0.6, other: 0.3}, {}, {a}, byid)

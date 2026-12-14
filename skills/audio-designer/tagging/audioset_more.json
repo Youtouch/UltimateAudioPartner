@@ -1,0 +1,555 @@
+{
+ "about": "AudioSet labels the CED tagger often outputs that the official UCS mapping (ucs_mapping.json) leaves out. Each adds the label to the listed UCS subcategories when identify reads tagger labels. Labels were taken from the tagger's own output on test runs; relation 'direct' counts the label fully, 'approximate' at 0.7.",
+ "mappings": [
+  {
+   "label": "Vacuum cleaner",
+   "catids": [
+    "MACHAppl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Blender",
+   "catids": [
+    "MACHAppl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Microwave oven",
+   "catids": [
+    "MACHAppl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Hair dryer",
+   "catids": [
+    "MACHAppl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Sewing machine",
+   "catids": [
+    "MACHAppl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Electric toothbrush",
+   "catids": [
+    "HMNMisc",
+    "MACHAppl"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Toothbrush",
+   "catids": [
+    "HMNMisc"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Electric shaver, electric razor",
+   "catids": [
+    "MACHAppl",
+    "HMNMisc"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Fixed-wing aircraft, airplane",
+   "catids": [
+    "AEROJet",
+    "AEROProp",
+    "AEROMisc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Aircraft engine",
+   "catids": [
+    "AEROJet",
+    "AEROProp",
+    "AEROMech"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Rail transport",
+   "catids": [
+    "TRNMisc",
+    "TRNDiesl",
+    "TRNElec"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Railroad car, train wagon",
+   "catids": [
+    "TRNMisc",
+    "TRNClak"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Crowing, cock-a-doodle-doo",
+   "catids": [
+    "BIRDFowl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Cluck",
+   "catids": [
+    "BIRDFowl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Turkey",
+   "catids": [
+    "BIRDFowl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Gobble",
+   "catids": [
+    "BIRDFowl"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Quack",
+   "catids": [
+    "BIRDFowl"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Honk",
+   "catids": [
+    "BIRDFowl"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Coo",
+   "catids": [
+    "BIRDMisc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Pigeon, dove",
+   "catids": [
+    "BIRDMisc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Bird",
+   "catids": [
+    "BIRDMisc",
+    "BIRDSong"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Bow-wow",
+   "catids": [
+    "ANMLDog"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Growling",
+   "catids": [
+    "ANMLDog",
+    "ANMLWdog"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Whimper (dog)",
+   "catids": [
+    "ANMLDog"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Caterwaul",
+   "catids": [
+    "ANMLCat"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Bleat",
+   "catids": [
+    "ANMLFarm"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Moo",
+   "catids": [
+    "ANMLFarm"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Oink",
+   "catids": [
+    "ANMLFarm"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Fly, housefly",
+   "catids": [
+    "ANMLInsc",
+    "WINGInsc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Mosquito",
+   "catids": [
+    "ANMLInsc",
+    "WINGInsc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Raindrop",
+   "catids": [
+    "RAIN",
+    "WATRDrip"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Wind noise (microphone)",
+   "catids": [
+    "WIND",
+    "WINDGust"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Firecracker",
+   "catids": [
+    "FRWKMisc",
+    "FRWKComr"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Idling",
+   "catids": [
+    "MOTRComb",
+    "VEHMisc"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Medium engine (mid frequency)",
+   "catids": [
+    "MOTRComb",
+    "MOTRMisc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Heavy engine (low frequency)",
+   "catids": [
+    "MOTRComb",
+    "MOTRMisc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Engine knocking",
+   "catids": [
+    "MOTRComb"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Engine starting",
+   "catids": [
+    "MOTRComb",
+    "VEHCar"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Accelerating, revving, vroom",
+   "catids": [
+    "MOTRComb",
+    "VEHCar"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Motor vehicle (road)",
+   "catids": [
+    "VEHCar",
+    "VEHMisc"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Snort",
+   "catids": [
+    "HMNBrth",
+    "HMNSniff"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Sigh",
+   "catids": [
+    "HMNBrth",
+    "VOXReac"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Wheeze",
+   "catids": [
+    "HMNBrth"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Hiccup",
+   "catids": [
+    "HMNMisc"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Stomach rumble",
+   "catids": [
+    "HMNMisc"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Snicker",
+   "catids": [
+    "VOXLaff"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Chuckle, chortle",
+   "catids": [
+    "VOXLaff"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Giggle",
+   "catids": [
+    "VOXLaff"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Belly laugh",
+   "catids": [
+    "VOXLaff"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Whimper",
+   "catids": [
+    "VOXCry",
+    "VOXBaby"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Wail, moan",
+   "catids": [
+    "VOXCry"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Child singing",
+   "catids": [
+    "VOXChld",
+    "VOXSing"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Clapping",
+   "catids": [
+    "CRWDApls",
+    "FOLYHand"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Hands",
+   "catids": [
+    "FOLYHand"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Finger snapping",
+   "catids": [
+    "FOLYHand"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Change ringing (campanology)",
+   "catids": [
+    "BELLLrg"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Jingle bell",
+   "catids": [
+    "BELLHand"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Plop",
+   "catids": [
+    "WATRDrip",
+    "WATRImpt"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Fill (with liquid)",
+   "catids": [
+    "WATRPour",
+    "FOODPour"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Sink (filling or washing)",
+   "catids": [
+    "WATRPlmb"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Bathtub (filling or washing)",
+   "catids": [
+    "WATRPlmb"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Stir",
+   "catids": [
+    "FOODCook"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Filing (rasp)",
+   "catids": [
+    "TOOLHand"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Sanding",
+   "catids": [
+    "TOOLHand",
+    "TOOLPowr"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Fire alarm",
+   "catids": [
+    "ALRMBell",
+    "ALRMElec"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Telephone bell ringing",
+   "catids": [
+    "COMTelph"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Fire engine, fire truck (siren)",
+   "catids": [
+    "VEHEmrg",
+    "VEHSirn"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Single-lens reflex camera",
+   "catids": [
+    "COMCam"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Wood block",
+   "catids": [
+    "MUSCPerc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Timpani",
+   "catids": [
+    "MUSCPerc"
+   ],
+   "relation": "direct"
+  },
+  {
+   "label": "Cap gun",
+   "catids": [
+    "TOYMisc"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Crunch",
+   "catids": [
+    "FOODEat"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Run",
+   "catids": [
+    "FEETHmn"
+   ],
+   "relation": "approximate"
+  },
+  {
+   "label": "Shuffle",
+   "catids": [
+    "FEETHmn"
+   ],
+   "relation": "approximate"
+  }
+ ]
+}

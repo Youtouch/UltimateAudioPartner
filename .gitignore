@@ -41,6 +41,7 @@ skills/audio-designer/tagging/*
 !skills/audio-designer/tagging/game_vocab.py
 !skills/audio-designer/tagging/ucs.py
 !skills/audio-designer/tagging/ucs_mapping.json
+!skills/audio-designer/tagging/audioset_more.json
 !skills/audio-designer/tagging/ucs_tests.py
 !skills/audio-designer/tagging/recall_tags.py
 !skills/audio-designer/tagging/recall_tests.py
