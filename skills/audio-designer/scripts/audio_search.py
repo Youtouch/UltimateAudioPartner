@@ -21,6 +21,7 @@ measured definition cannot empty a search. A file without measurements never pas
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -196,7 +197,7 @@ class Index:
             wanted={stem(w) for w in words(query)}
             score=np.array([float(len(wanted & {stem(w) for w in words(n)})) for n in self.names])
             return {'name':np.where(score>0,score,-np.inf)},{},{'name':1.}
-        from audio_tag import embed_text, tagger
+        from audio_tag import embed_text, label_names as tagger_labels
         main = head(query)
         q = embed_text([query, f'the sound of {query}', main])
         q_audio = q[:2].mean(0) / np.linalg.norm(q[:2].mean(0))
@@ -209,13 +210,13 @@ class Index:
                 + np.array([0.3 * (main_stem in s) + 0.05 * len(others & s) for s in name_stems]))
         name=np.where((self.rows>=0)|(name>0),name,-np.inf)
         # label: AudioSet labels that name the sound word outright; failing that, the nearest by meaning, at half weight
-        label_names = list(tagger()[1].config.id2label.values())
+        label_names = tagger_labels()
         direct = {n: 1.0 for n in label_matches(main_stem, label_names)}
         if direct:
             wanted, weight = direct, 1.0
         else:
-            if getattr(self, '_label_vectors', None) is None:  # 527 fixed names: embed once per index
-                self._label_vectors = embed_text([f'the sound of {n.lower()}' for n in label_names])
+            if getattr(self, '_label_vectors', None) is None:  # 527 fixed names: embed once, then from disk
+                self._label_vectors = label_vectors(label_names)
             sims = self._label_vectors @ q[0]
             top = np.argsort(-sims)[:5]
             wanted, weight = {label_names[i]: float(sims[i]) for i in top if sims[i] >= sims[top[0]] - 0.08}, 0.5
@@ -269,6 +270,38 @@ class Index:
                  'evidence': {src: {'rank': int(ranks[src][i]) + 1 if ranks[src][i] >= 0 else None,
                                     'score': round(float(scores[src][i]), 3) if np.isfinite(scores[src][i]) else None} for src in scores}}
                 for i in best[:top]], wanted
+
+
+def label_vectors(names):
+    """CLAP text vectors of 'the sound of <label>' for every tagger label, cached on disk (see text_vectors)."""
+    return text_vectors([f'the sound of {n.lower()}' for n in names])
+
+
+def text_vectors(prompts):
+    """CLAP text vectors of fixed prompts, cached per model and prompt list in the user's cache folder (UAP_CACHE),
+    so only the first use on a machine embeds them."""
+    import hashlib
+    from audio_tag import CLAP, embed_text
+    prompts = list(prompts)
+    key = hashlib.sha256(json.dumps([CLAP, prompts]).encode('utf-8')).hexdigest()[:16]
+    folder = Path(os.environ.get('UAP_CACHE') or Path.home() / '.cache' / 'ultimate-audio-partner')
+    cache = folder / f'text_vectors_{key}.npy'
+    try:
+        vectors = np.load(cache, allow_pickle=False)
+        if vectors.shape == (len(prompts), DIM) and np.isfinite(vectors).all():
+            return vectors
+    except (OSError, ValueError):
+        pass
+    vectors = np.concatenate([np.asarray(embed_text(prompts[i:i + 256]), dtype='<f4')
+                              for i in range(0, len(prompts), 256)]) if prompts else np.zeros((0, DIM), '<f4')
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        temporary = cache.with_suffix('.tmp.npy')
+        np.save(temporary, vectors)
+        temporary.replace(cache)
+    except OSError:
+        pass
+    return vectors
 
 
 def category_search(root, query, precision=.9):

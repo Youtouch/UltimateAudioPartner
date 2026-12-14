@@ -20,6 +20,7 @@ CHECKS = [
     ('scripts/audio_tag.py', 'check'),
     ('scripts/any_file_tests.py',),
     ('scripts/audio_search.py', 'check'),
+    ('scripts/audio_identify.py', 'check'),
     ('scripts/audio_index.py', 'check'),
     ('scripts/audio_describe.py', 'check'),
     ('scripts/sfx_groups.py', 'check'),

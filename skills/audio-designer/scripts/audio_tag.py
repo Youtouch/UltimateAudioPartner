@@ -56,6 +56,53 @@ def tagger():
     return _models['tagger']
 
 
+def label_names():
+    """The tagger's 527 AudioSet display names. Read from its cached config.json when present, so a search
+    never loads the tagger's weights (or imports torch) just to learn the names."""
+    if 'tagger' in _models:
+        return list(_models['tagger'][1].config.id2label.values())
+    name, revision = TAGGERS[TAGGER]
+    cache = Path(os.environ.get('HF_HUB_CACHE') or
+                 Path(os.environ.get('HF_HOME', Path.home() / '.cache' / 'huggingface')) / 'hub')
+    snapshots = cache / ('models--' + name.replace('/', '--')) / 'snapshots'
+    configs = [snapshots / revision / 'config.json'] if revision else \
+        sorted(snapshots.glob('*/config.json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    for config in configs:
+        try:
+            labels = json.loads(config.read_text(encoding='utf-8'))['id2label']
+            names = [labels[str(i)] for i in range(len(labels))]
+            if names:
+                return names
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return list(tagger()[1].config.id2label.values())
+
+
+def clap_text():
+    """(tokenizer, text tower) for text queries. Reuses a loaded full CLAP; otherwise loads only the text half
+    of the same checkpoint (about a quarter of its weights), which gives the same vectors."""
+    if 'clap' in _models:
+        return _models['clap']
+    if 'clap_text' not in _models:
+        import transformers
+        from transformers import AutoTokenizer, ClapTextModelWithProjection
+        verbosity = transformers.logging.get_verbosity()
+        transformers.logging.set_verbosity_error()  # the checkpoint's unused audio half is expected
+        try:
+            model = ClapTextModelWithProjection.from_pretrained(CLAP).to(device()).eval()
+        finally:
+            transformers.logging.set_verbosity(verbosity)
+
+        class TextTower:
+            def __init__(self):
+                self.device = model.device
+
+            def get_text_features(self, **inputs):
+                return model(**inputs).text_embeds
+        _models['clap_text'] = (AutoTokenizer.from_pretrained(CLAP), TextTower())
+    return _models['clap_text']
+
+
 def clap():
     if 'clap' not in _models:
         from transformers import ClapModel, ClapProcessor
@@ -138,7 +185,7 @@ def embed_audio(ys, sr=48000):
 
 def embed_text(texts):
     import torch
-    processor, model = clap()
+    processor, model = clap_text()
     inputs = processor(text=list(texts), return_tensors='pt', padding=True).to(model.device)
     with torch.no_grad():
         e = model.get_text_features(**inputs)

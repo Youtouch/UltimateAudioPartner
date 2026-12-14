@@ -264,6 +264,38 @@ open and reused. Ten-second label strips still show recognised events.
 After editing audio, rerun the tag launcher to refresh descriptors and labels;
 Reload refreshes previews and playback and clears old comparison gains.
 
+The browser saves its file list in AUDIO_VISUALS/browser_list.json and reuses it
+until the library's tag, ledger or descriptor files change, so reopening a large
+library is near instant. Row waveforms load as you scroll, 100 rows at a time.
+
+### What is this sound?
+
+~~~bash
+python skills/audio-designer/scripts/audio_identify.py --root "/path/to/MySounds" "Pack/Door_03.wav"
+python skills/audio-designer/scripts/audio_identify.py clip.wav
+~~~
+
+prints one sentence per file, such as "This is Doors > Wood. Heard as Door, Knock.
+Sounds short, punchy, dark. 0.62 s." It combines three independent readings: the
+audio fingerprint against every UCS subcategory, the tagger's AudioSet labels
+through the UCS mapping, and UCS words in the file name. "This is" needs two of
+them to agree, "Most likely" means they agree on the category family, and
+"Maybe" comes from one reading and names what else to listen for. With --root it
+reuses the library's saved tags and fingerprints; loose files run the models.
+
+### Faster repeat searches
+
+The first search starts a small local search service that keeps the library
+index and the CLAP text model in memory, so later searches skip model loading.
+It listens only on 127.0.0.1, needs a per-user token, rebuilds when the library
+changes and stops after 15 idle minutes (UAP_SERVICE_IDLE, in seconds).
+Set UAP_SERVICE=off to search in-process every time.
+`python skills/audio-designer/scripts/search_service.py status` shows it and
+`... search_service.py stop` stops it. Measured **2026-12-14** on a 35,000-file
+test library with 4 CPU threads: a search took 9 to 13 s before, the first one
+now takes about 9 s and later ones about 0.5 s. Search only loads CLAP's text
+half and reads AudioSet label names from the cached model configuration.
+
 ![An opened laser sweep with its seekable waveform, spectrogram and measurements](docs/img/sound-detail.png)
 
 **Similar audio** compares the raw fingerprints. **More like this** uses that

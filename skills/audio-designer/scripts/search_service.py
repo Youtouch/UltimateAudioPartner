@@ -93,12 +93,17 @@ class Service:
                 return audio_search.like(self.index(root), request['approved'], request.get('rejected', []),
                                          request.get('avoid'), request.get('min_seconds', 0), request.get('top', 20),
                                          exact=request.get('exact', False))
+            if command == 'identify':
+                import audio_identify
+                return audio_identify.identify_library(root, request['paths'], index=self.index(root))
             if command == 'ping':
                 return {'pong': True}
             if command == 'warm':
                 self.index(root)
                 if not audio_search.demo_library(root):
                     audio_search.warm_models()
+                    import audio_identify
+                    audio_identify._categories()  # UCS category vectors: embedded once per machine, then from disk
                 return {'warm': True}
             raise ValueError(f'unknown command {command!r}')
 
@@ -250,7 +255,8 @@ def ask(body, timeout=600):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                      epilog='Example: python scripts/search_service.py status')
-    parser.add_argument('command', choices=('start', 'status', 'stop', 'serve'))
+    parser.add_argument('command', choices=('start', 'status', 'stop', 'serve'),
+                        help='start it, show whether it runs, stop it, or serve in this process (used by start)')
     parser.add_argument('--warm', type=Path, help='with start: load this library and the models now')
     a = parser.parse_args()
     if a.command == 'serve':

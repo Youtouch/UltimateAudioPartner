@@ -67,6 +67,7 @@ python scripts/audio_tag.py tag clip.wav other.mp3
 python scripts/audio_tag.py tag --root <library> --only "*animals*" --out tags.csv
 python scripts/audio_tag.py rank "gentle wooden click" a.wav b.wav c.wav
 python scripts/audio_search.py find --root <library> "a wooden click" --top 20
+python scripts/audio_identify.py --root <library> "Pack/Door_03.wav"   # what is this sound? one plain sentence
 python tagging/ucs.py resolve "short bright click"
 python tagging/ucs.py alias --root <library> --word blip --catid UIClick
 python tagging/recall_tags.py query --root <library> "UI" --precision 0.9
@@ -83,6 +84,10 @@ python scripts/export_sfx.py --root <library> --list picks.txt --out <game folde
 **A tagged library beats a fresh run.** If the library has a tags CSV (the project profile says where), grep it first: `top_labels` and `timeline` per file, `speech`/`music`/`silence` scores, and `clap_row`, the row of that file's CLAP vector in `<csv>_clap.f32` (512 float32 per row, unit length; a dot product with `embed_text` or another row is the similarity). A changed file appends a row: keep the last row per path. Rerunning the same command tags only new or changed files.
 
 **Searching by words.** The sound word of a query leads: in "a single soft wooden click" it is "click", and "soft" or "wooden" only refine. Describing words alone pull toward the wrong files ("soft" finds near-silence), so write the sound first. `audio_search.py names` caches each cleaned file name's text vector in `AUDIO_NAMES_clap.npz` beside the tags; it updates itself for new names.
+
+**Identifying a sound.** `audio_identify.py` answers "what is this?" in one sentence: the likely UCS category, what the tagger heard, the measured words and the length, with a confidence word. `This is` means two independent readings agree (audio fingerprint vs UCS prompts, tagger labels through the UCS mapping, words in the file name); `Most likely` means they agree on the family; `Maybe` means one reading only, and it names the alternatives to listen for. Pass `--root` for library files (no audio is decoded; it reuses tags and fingerprints) or plain paths for loose files. Use it before describing a file to the user, and say `Maybe` verdicts as guesses. `--json` gives every reading. The first use on a machine prepares the UCS category vectors (about a minute on CPU), then reads them from disk.
+
+**Repeat searches are fast.** `find` and `like` go through a local warm search service (`scripts/search_service.py`, 127.0.0.1 only, token-protected) that keeps the index and CLAP text model loaded; the first search starts it, later ones answer in about half a second and it stops after 15 idle minutes. Run several searches in a row rather than avoiding them. `UAP_SERVICE=off` searches in-process; `search_service.py stop` stops it.
 
 **Category words.** `tagging/ucs_mapping.json` contains the official UCS 8.2.1 identities and synonyms, with authored AudioSet correspondences, four prompts per subcategory and search aliases. The source and field provenance are recorded in the JSON; unsupported AudioSet correspondences stay explicitly unmapped. One book synonym is omitted by the publication privacy filter; every official CatID remains. Exact CatIDs, parent names and related families such as `click`, `footstep`, `coin/pickup` and `button/UI select` resolve hierarchically. Game pickup and UI-selection intent use UIMisc as an explicit approximation. UCS has no footstep surface CatIDs. Save personal words with `ucs.py alias`, repeating `--catid` for several identities. It atomically updates only `AUDIO_CATEGORY_ALIASES.json`, retains other words and merges an existing word's IDs. Longest whole-word phrases win; personal aliases affect retrieval, never benchmark truth.
 

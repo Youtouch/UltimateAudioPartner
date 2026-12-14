@@ -1,0 +1,310 @@
+"""Say in plain words what a sound probably is, and how sure that is.
+
+    python audio_identify.py FILE [FILE ...]                 # fresh: runs the tagger and CLAP on each file
+    python audio_identify.py --root D:/lib "Pack/Door_03.wav"  # reuses the library's tags, fingerprints, measures
+    python audio_identify.py --root D:/lib --json FILE ...
+    python audio_identify.py check
+
+Three independent readings are combined into one UCS category guess:
+  audio  - the file's CLAP fingerprint against every UCS subcategory's authored prompts (zero-shot)
+  labels - the tagger's AudioSet labels, through the authored UCS-to-AudioSet mapping
+  name   - UCS words in the file name (never the folder)
+"Sure" needs two readings to agree; one reading alone is "a guess". The verdict is a model's reading, not a
+listen: the measured words (short, bright, loopable...) come from the audio itself and are exact.
+"""
+
+import argparse
+import json
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'tagging'))
+
+import audio_describe  # noqa: E402
+import ucs  # noqa: E402
+
+SCALE = 100.0   # CLAP's similarity-to-logit scale: softmax over categories with it gives a relative share
+TOP = 3
+
+
+def category_vectors(taxonomy=None):
+    """(catids, unit vectors): the mean CLAP text vector of each UCS subcategory's prompts, cached on disk."""
+    from audio_search import text_vectors
+    taxonomy = ucs.load_taxonomy() if taxonomy is None else taxonomy
+    prompts, owner = [], []
+    for n, row in enumerate(taxonomy):
+        prompts += row['prompts']
+        owner += [n] * len(row['prompts'])
+    vectors = text_vectors(prompts)
+    owner = np.array(owner)
+    means = np.stack([vectors[owner == n].mean(axis=0) for n in range(len(taxonomy))])
+    means /= np.linalg.norm(means, axis=1, keepdims=True) + 1e-12
+    return [row['catid'] for row in taxonomy], means.astype('<f4')
+
+
+def audio_reading(vector, catids, means):
+    """{catid: share} for the top categories by CLAP similarity; empty without a fingerprint."""
+    if vector is None or not np.any(vector):
+        return {}
+    sims = means @ vector
+    logits = SCALE * (sims - sims.max())
+    share = np.exp(logits) / np.exp(logits).sum()
+    order = np.argsort(-share)[:8]
+    return {catids[i]: float(share[i]) for i in order}
+
+
+def label_reading(labels, taxonomy):
+    """{catid: score}: the strongest tagger label each subcategory's mapping names (direct mappings count fully,
+    approximate ones at 0.7)."""
+    out = {}
+    if not labels:
+        return out
+    for row in taxonomy:
+        hits = [labels[x] for x in row['audioset_labels'] if x in labels]
+        if hits:
+            out[row['catid']] = max(hits) * (1.0 if row.get('audioset_relation') == 'direct' else 0.7)
+    return dict(sorted(out.items(), key=lambda kv: -kv[1])[:8])
+
+
+def combine(audio, label, name, byid):
+    """Rank candidate subcategories and say how many readings back the winner."""
+    candidates = set(audio) | set(label) | set(name)
+    top_label = max(label.values(), default=0.0)
+    rows = []
+    for cid in candidates:
+        score = audio.get(cid, 0.0) + (0.8 * label.get(cid, 0.0) / top_label if top_label else 0.0) + (0.6 if cid in name else 0.0)
+        rows.append((score, cid))
+    rows.sort(reverse=True)
+    if not rows:
+        return []
+    audio_top = set(list(audio)[:TOP])
+    label_top = {c for c, v in label.items() if v >= 0.5 * top_label and v >= 0.2}
+    out = []
+    for score, cid in rows[:TOP]:
+        row = byid[cid]
+        family = row['category']
+        support = []
+        if cid in audio_top:
+            support.append('audio')
+        elif any(byid[c]['category'] == family for c in audio_top):
+            support.append('audio (same family)')
+        if cid in label_top:
+            support.append('labels')
+        elif any(byid[c]['category'] == family for c in label_top):
+            support.append('labels (same family)')
+        if cid in name:
+            support.append('name')
+        elif any(byid[c]['category'] == family for c in name):
+            support.append('name (same family)')
+        out.append({'catid': cid, 'category': row['category'].title(), 'subcategory': row['subcategory'].title(),
+                    'explanation': row.get('explanation', ''), 'score': round(score, 3), 'support': support})
+    return out
+
+
+def confidence(best):
+    if not best:
+        return 'unknown'
+    exact = [s for s in best['support'] if '(' not in s]
+    family = [s for s in best['support'] if '(' in s]
+    if len(exact) >= 2:
+        return 'sure'
+    if exact and family:
+        return 'likely'
+    return 'a guess'
+
+
+def sentence(card):
+    best = card['candidates'][0] if card['candidates'] else None
+    parts = []
+    status = card.get('recognition_status', 'recognised')
+    if status != 'recognised':
+        return f"Not identified: {status}."
+    lead = {'sure': 'This is', 'likely': 'Most likely', 'a guess': 'Maybe', 'unknown': 'Unclear'}[card['confidence']]
+    if best:
+        what = f"{best['category']} > {best['subcategory']}"
+        explanation = best['explanation'].split('. ')[0].rstrip('.')
+        parts.append(f"{lead} {what}" + (f" ({explanation})" if explanation else '') + '.')
+    heard = ', '.join(list(card['labels'])[:3])
+    if heard:
+        parts.append(f"Heard as {heard}.")
+    if card['words']:
+        parts.append('Sounds ' + ', '.join(card['words']) + '.')
+    if card.get('seconds'):
+        parts.append(f"{card['seconds']:.2f} s.")
+    if card['confidence'] in ('a guess', 'likely') and len(card['candidates']) > 1:
+        others = ' or '.join(f"{c['category']} > {c['subcategory']}" for c in card['candidates'][1:])
+        parts.append(f"Listen to check; it could also be {others}.")
+    if card.get('speech', 0) >= 0.5:
+        parts.append('Contains speech.')
+    if card.get('music', 0) >= 0.5:
+        parts.append('Musical.')
+    return ' '.join(parts)
+
+
+def card_for(path, labels, vector, measures, table_words, extra, catids, means, taxonomy, byid):
+    audio = audio_reading(vector, catids, means)
+    label = label_reading(labels, taxonomy)
+    try:
+        name = ucs.weak_matches(path, taxonomy)
+    except Exception:
+        name = set()
+    candidates = combine(audio, label, name, byid)
+    card = {'path': str(path), 'candidates': candidates, 'labels': dict(list(labels.items())[:5]),
+            'words': table_words, 'seconds': measures.get('sound_s') or extra.get('seconds'),
+            'readings': {'audio': {k: round(v, 3) for k, v in list(audio.items())[:TOP]},
+                         'labels': {k: round(v, 3) for k, v in list(label.items())[:TOP]},
+                         'name': sorted(name)},
+            **extra}
+    card['confidence'] = confidence(candidates[0] if candidates else None)
+    card['summary'] = sentence(card)
+    return card
+
+
+def fresh(paths, catids, means, taxonomy, byid):
+    """Identify loose files: decode, tag, fingerprint and measure each one now."""
+    from audio_tag import decode, embed_audio, recognition_status, summarise, tag_samples, CLAP_WINDOW
+    cards = []
+    for path in paths:
+        try:
+            y48, y16 = decode(path, 60)
+        except Exception as exc:
+            cards.append({'path': str(path), 'candidates': [], 'confidence': 'unknown', 'recognition_status': 'unreadable',
+                          'error': str(exc), 'summary': f'Not identified: could not read the file ({exc}).'})
+            continue
+        status = recognition_status(y16, 16000)
+        if status != 'recognised':
+            cards.append({'path': str(path), 'candidates': [], 'confidence': 'unknown', 'recognition_status': status,
+                          'summary': f'Not identified: {status}.'})
+            continue
+        tags = summarise(*tag_samples(y16, 16000))
+        vector = embed_audio([y48[:48000 * CLAP_WINDOW]])[0]
+        try:
+            measures = audio_describe.describe_file(path)
+            table = {k: np.array([audio_describe._float(measures.get(k))]) for k in audio_describe.FIELDS}
+            table['centroid_pct'] = np.array([np.nan])  # a percentile needs a library
+            words = audio_describe.words_for(table, 0)
+        except Exception:
+            measures, words = {}, []
+        extra = {'speech': tags['speech'], 'music': tags['music'], 'recognition_status': 'recognised',
+                 'seconds': round(len(y48) / 48000, 2)}
+        cards.append(card_for(path, tags['labels'], vector, measures, words, extra, catids, means, taxonomy, byid))
+    return cards
+
+
+def from_library(root, wanted, catids, means, taxonomy, byid, index=None):
+    """Identify library files from the saved tags, fingerprints and measures, without running a model on audio."""
+    from audio_search import Index
+    index = index or Index(root)
+    where = {p: i for i, p in enumerate(index.paths)}
+    descriptors = audio_describe.read_descriptors(root)
+    cards = []
+    for want in wanted:
+        key = str(want).replace('\\', '/')
+        try:
+            key = Path(want).resolve().relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            pass
+        i = where.get(key)
+        if i is None:
+            matches = [p for p in index.paths if key.casefold() in p.casefold()]
+            if len(matches) != 1:
+                cards.append({'path': key, 'candidates': [], 'confidence': 'unknown', 'recognition_status': 'not found',
+                              'summary': f'Not identified: {len(matches)} library files match "{key}".'})
+                continue
+            i = where[matches[0]]
+        path = index.paths[i]
+        status = index.status[i]
+        if status != 'recognised':
+            cards.append({'path': path, 'candidates': [], 'confidence': 'unknown', 'recognition_status': status,
+                          'summary': f'Not identified: {status}.'})
+            continue
+        vector = index.audio[i] if index.rows[i] >= 0 else None
+        measures = descriptors.get(path, {})
+        words = index.words(i)
+        extra = {'recognition_status': 'recognised', 'seconds': round(float(index.seconds[i]), 2),
+                 'silence': float(index.silence[i])}
+        cards.append(card_for(path, index.labels[i], vector, {k: audio_describe._float(v) for k, v in measures.items()
+                                                                if k == 'sound_s'},
+                              words, extra, catids, means, taxonomy, byid))
+    return cards
+
+
+@lru_cache(maxsize=1)
+def _categories():
+    taxonomy = ucs.load_taxonomy()
+    return (taxonomy, {r['catid']: r for r in taxonomy}, *category_vectors(taxonomy))
+
+
+def identify_library(root, wanted, index=None):
+    """Cards for library files; the search service calls this with its loaded index."""
+    taxonomy, byid, catids, means = _categories()
+    return from_library(root, wanted, catids, means, taxonomy, byid, index=index)
+
+
+def check():
+    """Combination logic on hand-made readings; needs no model."""
+    taxonomy = ucs.load_taxonomy()
+    byid = {r['catid']: r for r in taxonomy}
+    doors = [r['catid'] for r in taxonomy if r['category'] == 'DOORS']
+    other = next(r['catid'] for r in taxonomy if r['category'] == 'WATER')
+    assert len(doors) >= 2, doors
+    a, b = doors[0], doors[1]
+    # Audio and name agree: sure.
+    c = combine({a: 0.6, other: 0.3}, {}, {a}, byid)
+    assert c[0]['catid'] == a and confidence(c[0]) == 'sure', c
+    # Audio alone: a guess, with alternatives offered.
+    c = combine({a: 0.5, other: 0.4}, {}, set(), byid)
+    assert confidence(c[0]) == 'a guess' and len(c) == 2, c
+    # Same family across readings: likely.
+    c = combine({a: 0.7, other: 0.2}, {b: 0.9}, set(), byid)
+    assert c[0]['catid'] in (a, b) and confidence(c[0]) == 'likely', c
+    # Label mapping finds the subcategories that name a label.
+    door_row = next(r for r in taxonomy if r['audioset_labels'])
+    lab = label_reading({door_row['audioset_labels'][0]: 0.8}, taxonomy)
+    assert door_row['catid'] in lab, lab
+    card = {'candidates': c, 'confidence': confidence(c[0]), 'labels': {'Door': 0.8}, 'words': ['short'],
+            'seconds': 0.42, 'recognition_status': 'recognised'}
+    text = sentence(card)
+    assert text.startswith('Most likely') and 'Door' in text and '0.42 s' in text, text
+    assert sentence({'recognition_status': 'digital silence', 'candidates': []}).startswith('Not identified')
+    # Zero-shot shares sum to at most one and keep order.
+    means = np.eye(4, dtype='<f4')
+    got = audio_reading(np.array([0.9, 0.1, 0, 0], '<f4'), list('wxyz'), means)
+    assert list(got)[0] == 'w' and sum(got.values()) <= 1.0001, got
+    assert audio_reading(None, list('wxyz'), means) == {}
+    print('audio_identify check: PASS')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     epilog='Example: python scripts/audio_identify.py --root D:/lib "Door_03"',
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('files', nargs='*', help='audio files, or with --root library paths or a unique part of one; '
+                                                 '"check" runs the self-test')
+    parser.add_argument('--root', type=Path, help='a tagged library: reuse its tags, fingerprints and measures')
+    parser.add_argument('--json', action='store_true', help='print every reading as JSON')
+    a = parser.parse_args()
+    if a.files == ['check']:
+        return check()
+    if not a.files:
+        parser.error('give at least one file')
+    if a.root:
+        import search_service
+        cards = search_service.ask({'command': 'identify', 'root': str(a.root.resolve()), 'paths': a.files})
+        if cards is None:
+            cards = identify_library(a.root, a.files)
+    else:
+        taxonomy, byid, catids, means = _categories()
+        cards = fresh([Path(f) for f in a.files], catids, means, taxonomy, byid)
+    if a.json:
+        return print(json.dumps(cards, indent=1))
+    for card in cards:
+        print(f"{card['path']}\n  {card['summary']}")
+
+
+if __name__ == '__main__':
+    main()
