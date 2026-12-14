@@ -42,7 +42,7 @@ def folders(root):
 
 def expected(classes, taxonomy):
     """class -> set of UCS CatIDs its name resolves to (empty when it has none)."""
-    return {c: set(ucs.resolve_query(c.replace('_', ' ').replace('-', ' '), taxonomy)['catids']) for c in classes}
+    return {c: set(ucs.resolve_query(c.replace('_', ' ').replace('-', ' '), taxonomy, loose=True)['catids']) for c in classes}
 
 
 def score(rows, key):

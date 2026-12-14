@@ -41,7 +41,7 @@ LEVEL = {'high': 2, 'medium': 1, 'low': 0}
 
 def wanted(brief, taxonomy, aliases=None):
     """(catids the brief names, their parent categories, plain-language label)."""
-    resolved = ucs.resolve_query(brief, taxonomy, aliases or {})
+    resolved = ucs.resolve_query(brief, taxonomy, aliases or {}, loose=True)
     catids = set(resolved.get('catids') or [])
     byid = {r['catid']: r for r in taxonomy}
     return catids, {byid[c]['category'] for c in catids if c in byid}, resolved.get('label', '')

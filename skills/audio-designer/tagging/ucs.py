@@ -326,7 +326,49 @@ def _refine(words,consumed,catids,compiled):
     return catids
 
 
-def resolve_query(query,taxonomy=None,aliases=None):
+def _loose(words,compiled,query):
+    """Everyday words whose UCS synonyms are shared by several subcategories ("airplane", "cow", "siren").
+
+    Only for checking a brief against what identify heard (loose=True), never for search's category mode:
+    a word that names a subcategory wins; otherwise the category that most of its synonyms point to,
+    without ambience beds when the sound itself is listed. Nothing when the word spreads over more
+    than three categories.
+    """
+    empty={'catids':[],'label':'','remaining_query':str(query).strip(),'matched_terms':[]}
+    content=[(i,w) for i,w in enumerate(words) if w not in STOP|DESCRIPTORS and len(w)>=3]
+    if not content or len(content)>3:return empty
+    rows=list(compiled['byid'].values())
+    if not compiled.get('stems'):
+        compiled['stems']={r['catid']:({_stem(x) for x in _normal(r['subcategory'])},
+                                       {_stem(x) for t in r['synonyms'] for x in _normal(t)}) for r in rows}
+    stems=compiled['stems']
+    score=defaultdict(int);named=set();used=set()
+    for i,w in content:
+        stem=_stem(w)
+        for cid,(sub,syn) in stems.items():
+            if stem in sub:named.add(cid);used.add(i)
+            if stem in syn or stem in sub:score[cid]+=1;used.add(i)
+    if named:
+        pick={c for c in named if compiled['byid'][c]['category']!='AMBIENCE'} or named
+    elif score:
+        top=max(score.values());pick={c for c,v in score.items() if v==top}
+        bycat=defaultdict(set)
+        for c in pick:bycat[compiled['byid'][c]['category']].add(c)
+        if len(bycat)>1:bycat.pop('AMBIENCE',None)
+        most=max(len(v) for v in bycat.values())
+        cats=[k for k,v in bycat.items() if len(v)==most]
+        if len(cats)>3:return empty
+        pick=set().union(*(bycat[k] for k in cats))
+    else:return empty
+    found=[compiled['byid'][c] for c in sorted(pick)]
+    cats=sorted({r['category'] for r in found})
+    label=(found[0]['category']+' › '+found[0]['subcategory']) if len(found)==1 else ' / '.join(cats)+' ('+str(len(found))+' subcategories)'
+    return {'catids':sorted(pick),'label':label,'loose':True,
+            'remaining_query':' '.join(w for i,w in enumerate(tokens(query)) if i not in used),
+            'matched_terms':[' '.join(words[i] for i in sorted(used))]}
+
+
+def resolve_query(query,taxonomy=None,aliases=None,loose=False):
     """Resolve a UCS CatID, parent name, family, alias or distinctive synonym.
 
     The remaining words are refinements inside the complete category set.
@@ -354,7 +396,7 @@ def resolve_query(query,taxonomy=None,aliases=None):
     use=best_family if best_family and (not best or best[1]-best[0]<=best_family[1]-best_family[0]) else best
     best_custom=max(customhits,key=lambda h:h[1]-h[0],default=None)
     if best_custom and (not use or best_custom[1]-best_custom[0]>=use[1]-use[0]):use=best_custom
-    if not use:return empty
+    if not use:return _loose(normalized,compiled,query) if loose else empty
     start,end,term,catids=use
     # A category qualifier, such as "UI click", can narrow a family.
     consumed=set(range(start,end))

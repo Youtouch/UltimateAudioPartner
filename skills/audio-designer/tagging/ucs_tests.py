@@ -29,6 +29,12 @@ def contract(api):
     assert api.resolve_query('button/UI select')['remaining_query']==''
     assert set(api.resolve_query('FOOTSTEPS')['catids'])=={'FEETHmn','FEETHors','FEETAnml','FEETCrea','FEETMisc'}
     assert api.resolve_query('unclassified texture with nothing identifiable')['catids']==[]
+    # Everyday words with shared synonyms resolve only when asked loosely (pick checks), never for search.
+    assert api.resolve_query('airplane')['catids']==[]
+    assert {r['category'] for r in taxonomy if r['catid'] in api.resolve_query('airplane',loose=True)['catids']}=={'AIRCRAFT'}
+    assert api.resolve_query('cow',loose=True)['catids']==['ANMLFarm']
+    assert api.resolve_query('sneezing',loose=True)['catids']==['HMNSneez']
+    assert api.resolve_query('unclassified texture with nothing identifiable',loose=True)['catids']==[]
     # A leftover word naming a sibling subcategory narrows the match (ESC-50 misses).
     for query,catid in {'car horn':'VEHHorn','glass breaking':'GLASBrk','door wood knock':'DOORKnck',
                         'door wood creaks':'DOORCreak','crackling fire':'FIRECrkl'}.items():

@@ -5,6 +5,7 @@ Changes are grouped by capability, newest first within each group. Dates and com
 ## Unreleased
 
 - Categories: a leftover word that names a sibling subcategory now narrows the match, so "car horn" is VEHICLES › HORN (not CAR), "glass breaking" is GLASS › BREAK and "door wood knock" is DOORS › KNOCK. On ESC-50 these classes scored near zero before.
+- Picks: everyday words whose category words are shared (airplane, cow, siren, train, sneezing) now give the pick checks a category to verify against. Search keeps its exact category mode for these words.
 - Identify: a "likely" answer now names the family first ("Most likely Doors, perhaps Wood or Knock"), and in search it vouches for the whole family. On ESC-50, likely answers had the right family 91% of the time and the right subcategory 13%.
 - Making: `audio_make.py loop` makes a seamless loop from a sound that does not loop, and `vary` makes checked variations of a one-shot; agents use `make_loop` and `make_variations`, and `pick_sounds` lists them as next steps when the right sound does not loop or too few takes passed.
 - Accuracy: the workflow also compares the search model (LAION CLAP) with GLAP on ESC-50 (`tools/bench/embed_compare.py`): zero-shot labelling and search precision. Measured on all 2000 clips: GLAP labels 86% right against CLAP's 83%, search precision at 10 is a tie (91% and 92%), and GLAP is a 3.2 GB download with vectors twice the size, so CLAP stays the search model.
