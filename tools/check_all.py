@@ -41,7 +41,8 @@ CHECKS = [
     ('render/render_mix.py', 'check'),
 ]
 REPO_CHECKS = [('tools/launcher_tests.py',), ('tools/publication_tests.py',), ('tools/ui_tests.py',),
-               ('tools/demo_tests.py',), ('tools/help_tests.py',), ('tools/polish_tests.py',)]
+               ('tools/demo_tests.py',), ('tools/help_tests.py',), ('tools/polish_tests.py',),
+               ('tools/pack_models.py', 'check')]
 
 
 def main():
