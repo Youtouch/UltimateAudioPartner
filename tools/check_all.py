@@ -24,6 +24,7 @@ CHECKS = [
     ('scripts/mcp_server.py', 'check'),
     ('scripts/audio_pick.py', 'check'),
     ('scripts/audio_make.py', 'check'),
+    ('scripts/model_store.py', 'check'),
     ('scripts/audio_index.py', 'check'),
     ('scripts/audio_describe.py', 'check'),
     ('scripts/sfx_groups.py', 'check'),

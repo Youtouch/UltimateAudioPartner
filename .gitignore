@@ -80,3 +80,6 @@ skills/audio-designer/render/REPORT.md
 # Local method trial reports
 UAP_*REPORT.md
 UAP_*DATA.json
+
+# Model weights (about 1 GB): filled by tools/fetch_models.py, shipped with releases, never committed.
+/models/

@@ -132,6 +132,12 @@ def add_alias(root,word,catids):
 
 def cached_class_names(model):
     """Read id2label locally without importing/loading a model or accessing the network."""
+    try:
+        import model_store
+        labels=model_store.config(model).get('id2label') or {}
+        if labels:return [labels[str(i)] for i in range(len(labels))]
+    except (ImportError,KeyError):
+        pass
     cache = Path(os.environ.get('HF_HUB_CACHE') or
                  Path(os.environ.get('HF_HOME', Path.home()/'.cache/huggingface'))/'hub')
     snapshots = cache/('models--'+model.replace('/', '--'))/'snapshots'

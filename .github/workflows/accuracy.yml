@@ -16,6 +16,8 @@ on:
       - 'skills/audio-designer/scripts/audio_pick.py'
       - 'skills/audio-designer/scripts/audio_search.py'
       - 'skills/audio-designer/scripts/audio_tag.py'
+      - 'skills/audio-designer/scripts/model_store.py'
+      - 'tools/fetch_models.py'
       - 'skills/audio-designer/tagging/ucs.py'
       - 'skills/audio-designer/tagging/ucs_mapping.json'
       - 'tools/bench/**'
@@ -36,6 +38,8 @@ jobs:
       UAP_SERVICE: 'off'
       UAP_CACHE: ${{ github.workspace }}/.uapcache
       HF_HOME: ${{ github.workspace }}/.hf
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
       TOKENIZERS_PARALLELISM: 'false'
       LIMIT: ${{ github.event.inputs.limit || '0' }}
     steps:
@@ -58,9 +62,15 @@ jobs:
         with:
           path: |
             .hf
+            models
             .uapcache
             ESC-50-master
-          key: accuracy-models-esc50-v1
+          key: accuracy-models-esc50-v2
+
+      - name: Build the models folder (setup only; everything after this runs with no network for models)
+        env:
+          HF_HUB_OFFLINE: '0'
+        run: python tools/fetch_models.py
 
       - name: Download ESC-50
         run: |
@@ -108,6 +118,8 @@ jobs:
     env:
       UAP_SERVICE: 'off'
       HF_HOME: ${{ github.workspace }}/.hf
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
       TOKENIZERS_PARALLELISM: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -130,9 +142,15 @@ jobs:
         with:
           path: |
             .hf
+            models
             ESC-50-master
             ~/.cache/torch/hub/checkpoints
-          key: accuracy-glap-esc50-v2
+          key: accuracy-glap-esc50-v3
+
+      - name: Build the models folder (setup only)
+        env:
+          HF_HUB_OFFLINE: '0'
+        run: python tools/fetch_models.py
 
       - name: Download ESC-50
         run: |

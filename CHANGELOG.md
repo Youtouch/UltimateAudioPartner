@@ -4,6 +4,8 @@ Changes are grouped by capability, newest first within each group. Dates and com
 
 ## Unreleased
 
+- Models: the tool loads its models only from its own `models` folder and never contacts a website while it runs (no account, no sign-in, no terms). `tools/fetch_models.py` builds the folder once; `model_store.py status` shows what is installed.
+- Reliability: when a model is missing, tagging, identify, search and picks now stop with a clear message. Before, a failed model load silently marked every file unreadable, and identify then worked from file names alone.
 - Categories: a leftover word that names a sibling subcategory now narrows the match, so "car horn" is VEHICLES › HORN (not CAR), "glass breaking" is GLASS › BREAK and "door wood knock" is DOORS › KNOCK. On ESC-50 these classes scored near zero before.
 - Picks: everyday words whose category words are shared (airplane, cow, siren, train, sneezing) now give the pick checks a category to verify against. Search keeps its exact category mode for these words.
 - Identify: a "likely" answer now names the family first ("Most likely Doors, perhaps Wood or Knock"), and in search it vouches for the whole family. On ESC-50, likely answers had the right family 91% of the time and the right subcategory 13%.

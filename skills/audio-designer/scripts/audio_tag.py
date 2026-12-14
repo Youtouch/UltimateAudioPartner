@@ -7,8 +7,9 @@
     python audio_tag.py reembed --root D:/lib     # silence-pad short files' fingerprints in place
     python audio_tag.py check
 
-Models download from Hugging Face on first use (cached in ~/.cache/huggingface):
+Models load from disk only (model_store.py: the tool's models/ folder, then a local cache), never a website:
 CED-base (527 AudioSet sound-event labels; AST with AUDIO_TAGGER=ast) and LAION CLAP (text-to-audio similarity).
+A missing model stops the run with ModelsMissing; files are never marked unreadable for it.
 Every tags row records the tagger that wrote it.
 A label is a model's reading, not a listen: keep it beside the measurements and the user's ear.
 """
@@ -23,6 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
+import model_store
+from model_store import ModelsMissing
 from audio_map import load_audio
 from library_metadata import refresh_ledger, write_csv_atomic, metadata_directory, measure_metadata
 
@@ -48,11 +51,14 @@ def tagger():
     """The AudioSet tagger named by TAGGER: (feature extractor, model). Both share AudioSet's 527 label names."""
     if 'tagger' not in _models:
         from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
-        name, revision = TAGGERS[TAGGER]
-        remote = TAGGER.startswith('ced')
+        name, _ = TAGGERS[TAGGER]
+        remote = TAGGER.startswith('ced')  # CED's model code is in its local folder, pinned when it was installed
+        folder = model_store.path(name)
+        model_store.prepare(name)  # files CED's own code would fetch online come from its folder instead
         _models['tagger'] = (
-            AutoFeatureExtractor.from_pretrained(name, revision=revision, trust_remote_code=remote),
-            AutoModelForAudioClassification.from_pretrained(name, revision=revision, trust_remote_code=remote).to(device()).eval())
+            AutoFeatureExtractor.from_pretrained(folder, trust_remote_code=remote, local_files_only=True),
+            AutoModelForAudioClassification.from_pretrained(folder, trust_remote_code=remote,
+                                                            local_files_only=True).to(device()).eval())
     return _models['tagger']
 
 
@@ -61,20 +67,13 @@ def label_names():
     never loads the tagger's weights (or imports torch) just to learn the names."""
     if 'tagger' in _models:
         return list(_models['tagger'][1].config.id2label.values())
-    name, revision = TAGGERS[TAGGER]
-    cache = Path(os.environ.get('HF_HUB_CACHE') or
-                 Path(os.environ.get('HF_HOME', Path.home() / '.cache' / 'huggingface')) / 'hub')
-    snapshots = cache / ('models--' + name.replace('/', '--')) / 'snapshots'
-    configs = [snapshots / revision / 'config.json'] if revision else \
-        sorted(snapshots.glob('*/config.json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
-    for config in configs:
-        try:
-            labels = json.loads(config.read_text(encoding='utf-8'))['id2label']
-            names = [labels[str(i)] for i in range(len(labels))]
-            if names:
-                return names
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
+    labels = model_store.config(TAGGERS[TAGGER][0]).get('id2label') or {}
+    try:
+        names = [labels[str(i)] for i in range(len(labels))]
+    except KeyError:
+        names = []
+    if names:
+        return names
     return list(tagger()[1].config.id2label.values())
 
 
@@ -89,7 +88,7 @@ def clap_text():
         verbosity = transformers.logging.get_verbosity()
         transformers.logging.set_verbosity_error()  # the checkpoint's unused audio half is expected
         try:
-            model = ClapTextModelWithProjection.from_pretrained(CLAP).to(device()).eval()
+            model = ClapTextModelWithProjection.from_pretrained(model_store.path(CLAP), local_files_only=True).to(device()).eval()
         finally:
             transformers.logging.set_verbosity(verbosity)
 
@@ -99,15 +98,16 @@ def clap_text():
 
             def get_text_features(self, **inputs):
                 return model(**inputs).text_embeds
-        _models['clap_text'] = (AutoTokenizer.from_pretrained(CLAP), TextTower())
+        _models['clap_text'] = (AutoTokenizer.from_pretrained(model_store.path(CLAP), local_files_only=True), TextTower())
     return _models['clap_text']
 
 
 def clap():
     if 'clap' not in _models:
         from transformers import ClapModel, ClapProcessor
-        _models['clap'] = (ClapProcessor.from_pretrained(CLAP),
-                           ClapModel.from_pretrained(CLAP).to(device()).eval())
+        folder = model_store.path(CLAP)
+        _models['clap'] = (ClapProcessor.from_pretrained(folder, local_files_only=True),
+                           ClapModel.from_pretrained(folder, local_files_only=True).to(device()).eval())
     return _models['clap']
 
 
@@ -250,6 +250,8 @@ def library(root, only, out, seconds, batch=16):
         if not (old and old.get('recognition_status')!='unreadable' and old['size_bytes'] == str(stat.st_size) and old['mtime_ns'] == str(stat.st_mtime_ns)):
             todo.append((path, rel, stat))
     print(f'{len(files)} files, {len(todo)} to tag', file=sys.stderr, flush=True)
+    if todo:
+        tagger(), clap()  # ModelsMissing here stops the pass before any row is written
     vectors = out.with_name(out.stem + '_clap.f32')
     new = not out.exists()
     tagged, skipped = 0, []
@@ -553,4 +555,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as exc:  # a missing model is a setup problem: say how to fix it, without a traceback
+        if type(exc).__name__ != 'ModelsMissing':
+            raise
+        print(exc, file=sys.stderr)
+        sys.exit(2)
