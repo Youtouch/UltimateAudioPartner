@@ -41,6 +41,20 @@ def download(name, revision, target):
     return target
 
 
+def extras(name, target, offline):
+    """Files the model's code would fetch from other pages when it loads, stored beside its weights."""
+    for repo, filename in model_store.EXTRAS.get(name, []):
+        if (target / filename).is_file():
+            continue
+        local = model_store.extra(repo, filename)
+        if local is not None:
+            shutil.copy2(local, target / filename)
+        elif not offline:
+            os.environ['HF_HUB_OFFLINE'] = '0'
+            from huggingface_hub import hf_hub_download
+            hf_hub_download(repo, filename, local_dir=str(target))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                      epilog='Example: python tools/fetch_models.py --from-cache')
@@ -54,13 +68,15 @@ def main():
     for name in names:
         revision, short, what = model_store.MODELS[name]
         target = out / short
-        if model_store._complete(target):
+        if model_store._complete(target, name):
             print(f'{name}: already in {target}')
             continue
         got = copy_from_cache(name, target)
-        if got is None and not a.from_cache:
+        if (got is None or not (target / 'config.json').is_file()) and not a.from_cache:
             got = download(name, revision, target)
-        if got is None or not model_store._complete(target):
+        if got is not None:
+            extras(name, target, a.from_cache)
+        if got is None or not model_store._complete(target, name):
             failed.append(name)
             print(f'{name}: not found' + (' in the local cache' if a.from_cache else ''), file=sys.stderr)
             continue
