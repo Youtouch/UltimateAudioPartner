@@ -194,7 +194,25 @@ def pick(root, brief, count=1, min_seconds=None, max_seconds=None, loop=False, a
     verdict = _verdict(picks, count, want, label)
     return {'brief': brief, 'category': label or None, 'measured_words': filters, 'need': need,
             'picks': picks, 'rejected': rejected[:10], 'rejected_total': len(rejected), 'rounds': rounds,
-            **verdict}
+            **verdict, 'next_steps': next_steps(picks, rejected, count, need)}
+
+
+def next_steps(picks, rejected, count, need):
+    """What an agent can make when the library falls short: a loop from the right sound that only failed the
+    loop check, or variations of a good one-shot when too few takes passed."""
+    steps = []
+    if need.get('loop') and len(picks) < count:
+        only_loop = [e for e in rejected if e['problems'] == ['not measured as loopable']
+                     and e['confidence'] != 'low' and e['seconds'] >= 2]
+        for e in only_loop[:count - len(picks)]:
+            steps.append({'tool': 'make_loop', 'file': e['path'],
+                          'why': f'right sound ({e["confidence"]} confidence) that does not loop yet'})
+    elif picks and len(picks) < count and not need.get('loop'):
+        best = picks[0]
+        if best['confidence'] != 'low' and best['seconds'] <= 5:
+            steps.append({'tool': 'make_variations', 'file': best['path'], 'count': count - len(picks),
+                          'why': f'only {len(picks)} of {count} takes passed; variations of the best fill the rest'})
+    return steps
 
 
 def pick_list(root, items, index=None):
@@ -321,6 +339,13 @@ def check():
     assert not v['ready'] and 'No other candidate' in v['verdict'], v
     assert _verdict([], 1, want, label)['ready'] is False
     assert _verdict([{'confidence': 'high'}], 1, set(), '')['ready'] is True
+    steps = next_steps([], [{'path': 'Rain/r.wav', 'problems': ['not measured as loopable'], 'confidence': 'high',
+                              'seconds': 30.0}], 1, {'loop': True})
+    assert steps == [{'tool': 'make_loop', 'file': 'Rain/r.wav',
+                      'why': 'right sound (high confidence) that does not loop yet'}], steps
+    steps = next_steps([{'path': 'F/step.wav', 'confidence': 'high', 'seconds': 0.4}], [], 5, {})
+    assert steps[0]['tool'] == 'make_variations' and steps[0]['count'] == 4, steps
+    assert next_steps([{'path': 'a', 'confidence': 'low', 'seconds': 0.4}], [], 3, {}) == []
     print('audio_pick check: PASS')
 
 
@@ -375,6 +400,9 @@ def main():
         print(f"\n{result['rejected_total']} candidates dropped, for example:")
         for r in result['rejected'][:3]:
             print(f"  {r['path']}: {'; '.join(r['problems'])}")
+    for step in result.get('next_steps', []):
+        verb = 'make a loop from' if step['tool'] == 'make_loop' else f"make {step.get('count')} variations of"
+        print(f"\nNext: {verb} {step['file']} (audio_make.py): {step['why']}")
 
 
 if __name__ == '__main__':
