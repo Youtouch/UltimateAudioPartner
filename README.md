@@ -100,16 +100,20 @@ The tool never contacts a website while it works. It loads its sound models from
 the `models` folder at the top of the tool, and nothing else: no account, no sign-in,
 no terms to accept, and no sound file ever leaves your computer.
 
-If the tool came with its `models` folder, there is nothing to set up. If not, build
-the folder once on a machine with internet access and copy it next to the tool:
+If the tool came with its `models` folder, there is nothing to set up. If not, one
+command fills it from the tool's own models package (about 1 GB, one time, no
+account), and checks the download against the hash kept in this repository
+before anything is unpacked:
 
 ```
 python tools/fetch_models.py
 ```
 
-Add `--ast` for the optional tagger. If the models are already in a Hugging Face
-cache on this machine, `python tools/fetch_models.py --from-cache` copies them
-without any network access. `python skills/audio-designer/scripts/model_store.py status`
+On a machine with no internet, copy the package file over and run
+`python tools/fetch_models.py --package uap-models-v1.tar`. If the models are
+already in a Hugging Face cache on this machine, `--from-cache` copies them without
+any network access. Whoever builds the package uses `--from-hf` (add `--ast` for the
+optional tagger) and then `python tools/pack_models.py pack`. `python skills/audio-designer/scripts/model_store.py status`
 shows what is installed and where. Set UAP_MODELS to keep the folder elsewhere.
 
 If a model is missing, tagging, identifying, searching and picking stop with a
