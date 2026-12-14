@@ -315,7 +315,7 @@ class Index:
                 # part, so only files that hold every sound gain; 'sum' credits each part separately.
                 per = []
                 for (part_scores, part_wanted, part_weights), _ in parts:
-                    if self.part_mode.startswith('label'):
+                    if self.part_mode.startswith('label') and 'label' in part_scores:
                         # What the tagger heard in each file: quieter layers show up in its labels even when the
                         # file's single audio fingerprint is dominated by the loudest sound.
                         part = np.where(mask, part_scores['label'], 0.0) if mask is not None else part_scores['label']
