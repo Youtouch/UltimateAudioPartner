@@ -41,7 +41,7 @@ def main():
     taxonomy = ucs.load_taxonomy()
     classes = sorted(set(truth.values()))
     briefs = {c: c.replace('_', ' ').replace('-', ' ') for c in classes}
-    briefs = {c: b for c, b in briefs.items() if ucs.resolve_query(b, taxonomy)['catids']}
+    briefs = {c: b for c, b in briefs.items() if ucs.resolve_query(b, taxonomy, loose=True)['catids']}
     index = Index(lib)
     level = defaultdict(lambda: [0, 0])
     rows, started = [], time.time()
