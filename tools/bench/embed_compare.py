@@ -41,7 +41,7 @@ def glap_model():
     import torch
     from glap_model import glap_inference
     from audio_map import load_audio
-    model = glap_inference()
+    model = glap_inference().eval()
 
     def audio(paths):
         ys = [load_audio(p, sample_rate=16000, mono=True)[0] for p in paths]
@@ -57,6 +57,8 @@ def glap_model():
 
 
 MODELS = {'clap': clap_model, 'glap': glap_model}
+# Each model is asked in the words its authors used for zero-shot sound events (GLAP paper, Table 3).
+PROMPTS = {'clap': 'the sound of {}', 'glap': 'The sound of {} can be heard.'}
 
 
 def score(audio_vectors, text_vectors, labels, classes):
@@ -92,7 +94,6 @@ def main():
     paths = [a.esc50 / 'audio' / r['filename'] for r in rows]
     labels = [r['category'] for r in rows]
     classes = sorted(set(labels))
-    texts = [f'the sound of {c.replace("_", " ")}' for c in classes]
 
     report = {'clips': len(paths), 'classes': len(classes), 'models': {}}
     for name in a.models:
@@ -105,7 +106,9 @@ def main():
         started = time.time()
         vectors = np.concatenate([audio(paths[i:i + BATCH]) for i in range(0, len(paths), BATCH)])
         seconds = time.time() - started
+        texts = [PROMPTS[name].format(c.replace('_', ' ')) for c in classes]
         result = score(normalise(vectors), normalise(text(texts)), labels, classes)
+        result['prompt'] = PROMPTS[name]
         result['seconds_per_clip'] = round(seconds / len(paths), 4)
         result['dimensions'] = int(vectors.shape[1])
         report['models'][name] = result
