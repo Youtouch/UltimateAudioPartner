@@ -8,9 +8,11 @@ Each class name is resolved to its UCS subcategories (classes with none are skip
 identified from its audio only, then the report gives, for the combined verdict and for each reading alone:
   top-1 / top-3: the expected UCS subcategory is the first / among the first three guesses
   family:        the first guess is in the right UCS category (DOORS, RAIN...)
-and how often a "sure" verdict is right, which is what a non-audio user relies on. A CLAP zero-shot score over the
+and how often a "sure" verdict is right, which is what a non-audio user relies on. Each file is also identified under a
+misleading name taken from another class in a different family ("Dog 03.wav" on a door knock), to show the audio
+outweighs a wrong name. A CLAP zero-shot score over the
 dataset's own class names checks that the right models are installed (published ESC-50 results for LAION CLAP are
-around 90%). Needs the models in the Hugging Face cache; runs offline.
+around 90%). Runs offline from the tool's models folder.
 """
 
 import argparse
@@ -79,6 +81,11 @@ def main():
     want = expected(classes, taxonomy)
     skipped = [c for c in classes if not want[c]]
     catids, means = audio_identify.category_vectors(taxonomy)
+    fams = {c: {family[x] for x in want[c]} for c in classes}
+    decoys = {}
+    for i, c in enumerate(classes):  # the next class, in name order, whose family differs: fixed, so runs compare
+        others = classes[i + 1:] + classes[:i]
+        decoys[c] = next((o for o in others if want[o] and not fams[o] & fams[c]), c)
     class_vectors = embed_text([f'the sound of {c.replace("_", " ")}' for c in classes])
 
     rows, started = [], time.time()
@@ -95,12 +102,21 @@ def main():
             card = audio_identify.card_for('clip.wav', tags['labels'], vector, {}, [], {'recognition_status': 'recognised'},
                                            catids, means, taxonomy, byid)
             readings = card['readings']
+            decoy = decoys[cls]
+            wrong = audio_identify.card_for(f'{decoy.replace("_", " ").title()} 03.wav', tags['labels'], vector, {}, [],
+                                            {'recognition_status': 'recognised'}, catids, means, taxonomy, byid)
+            wrong_first = wrong['candidates'][0]['catid'] if wrong['candidates'] else ''
             rows.append({'path': str(path), 'class': cls, 'want': want[cls],
                          'want_families': {family[c] for c in want[cls]}, 'family': family,
                          'combined': [c['catid'] for c in card['candidates']],
                          'audio': list(audio_identify.audio_reading(vector, catids, means))[:3],
                          'labels': list(audio_identify.label_reading(tags['labels'], taxonomy))[:3],
+                         'tagger': {k: round(v, 3) for k, v in list(tags['labels'].items())[:10]},
+                         'audio_reading': {k: round(v, 3) for k, v in list(readings['audio'].items())},
                          'confidence': card['confidence'], 'zero_shot_ok': zero_shot == cls,
+                         'decoy': decoy, 'wrong_name': [c['catid'] for c in wrong['candidates']],
+                         'wrong_name_confidence': wrong['confidence'],
+                         'fooled': family.get(wrong_first, '') in {family[c] for c in want[decoy]},
                          'seconds': time.time() - t0})
         else:
             rows.append({'class': cls, 'zero_shot_ok': zero_shot == cls, 'skipped': True})
@@ -116,6 +132,10 @@ def main():
         'classes_without_ucs_match': skipped,
         'clap_zero_shot_over_classes': round(np.mean([r['zero_shot_ok'] for r in rows]) if rows else 0, 3),
         'combined': score(scored, 'combined'), 'audio_only': score(scored, 'audio'), 'labels_only': score(scored, 'labels'),
+        'wrong_name': {**score(scored, 'wrong_name'),
+                       'fooled_by_the_name': round(float(np.mean([r['fooled'] for r in scored])) if scored else 0, 3),
+                       'sure_and_fooled': round(float(np.mean([r['fooled'] and r['wrong_name_confidence'] == 'sure'
+                                                               for r in scored])) if scored else 0, 3)},
         'by_confidence': {k: {'files': len(v), **score(v, 'combined')} for k, v in sorted(by_conf.items())},
         'seconds_per_file': round(float(np.mean([r['seconds'] for r in scored])) if scored else 0, 3),
         'per_class_top3': {c: score([r for r in scored if r['class'] == c], 'combined')['top3']

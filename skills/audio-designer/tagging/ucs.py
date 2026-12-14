@@ -262,6 +262,23 @@ def _compile(taxonomy):
       'footstep animal':['FEETAnml'], 'footstep creature':['FEETCrea'],
       'horse footstep':['FEETHors'], 'animal footstep':['FEETAnml'],
       'creature footstep':['FEETCrea'], 'dog footstep':['FEETAnml'],
+      # Everyday names whose UCS synonyms point elsewhere ("sea" is listed under seabirds, "clock" under alarms).
+      'sea':['WATRWave','WATRSurf'], 'ocean':['WATRWave','WATRSurf'], 'shore':['WATRWave','WATRSurf'],
+      'wave':['WATRWave','WATRSurf'], 'sea wave':['WATRWave','WATRSurf'], 'ocean wave':['WATRWave','WATRSurf'],
+      'surf':['WATRSurf'], 'birdsong':['BIRDSong'], 'bird song':['BIRDSong'], 'songbird':['BIRDSong'],
+      'chicken':['BIRDFowl'], 'chickens':['BIRDFowl'], 'hen':['BIRDFowl'], 'hens':['BIRDFowl'],
+      'clock':['CLOCKTick'], 'clock tick':['CLOCKTick'], 'ticking clock':['CLOCKTick'], 'tick tock':['CLOCKTick'],
+      'alarm clock':['ALRMClok'], 'clock alarm':['ALRMClok'],
+      'shatter':['GLASBrk'], 'shattering':['GLASBrk'], 'window shattering':['GLASBrk'], 'window breaking':['GLASBrk'],
+      'washing machine':['MACHAppl'], 'washer':['MACHAppl'], 'dryer':['MACHAppl'], 'dishwasher':['MACHAppl'],
+      'vacuum cleaner':['MACHAppl'], 'vacuum':['MACHAppl'], 'hoover':['MACHAppl'], 'vacuuming':['MACHAppl'],
+      'can opening':['FOODDrnk','WATRFizz'], 'soda can':['FOODDrnk','WATRFizz'], 'opening a can':['FOODDrnk','WATRFizz'],
+      'can being opened':['FOODDrnk','WATRFizz'], 'can popping open':['FOODDrnk','WATRFizz'],
+      'rotor':['AEROHeli'], 'helicopter rotor':['AEROHeli'],
+      'brushing teeth':['HMNMisc'], 'brush teeth':['HMNMisc'], 'teeth brushing':['HMNMisc'], 'toothbrush':['HMNMisc'],
+      'chainsaw':['MACHGrdn','TOOLPowr'], 'chain saw':['MACHGrdn','TOOLPowr'],
+      'alarm going off':['ALRMMisc','ALRMBell','ALRMElec','ALRMBuzr'], 'alarm ringing':['ALRMMisc','ALRMBell','ALRMElec','ALRMBuzr'],
+      'bell tolling':['BELLLrg'], 'tolling bell':['BELLLrg'], 'bell toll':['BELLLrg'], 'bells tolling':['BELLLrg'],
     }
     for term,catids in fixed.items():index[_normal(term)] = set(catids)&set(byid)
     result={'index':dict(index),'max_words':max(map(len,index)),
@@ -332,6 +349,112 @@ def _refine(words,consumed,catids,compiled):
     return catids
 
 
+# Who makes a sound is not the sound: "someone coughing" is a cough, "people clapping" is applause.
+PEOPLE = {'someone', 'somebody', 'person', 'people', 'man', 'men', 'woman', 'women', 'guy', 'kid', 'kids', 'child',
+          'children', 'they', 'he', 'she', 'girl', 'boy', 'adult'}
+# Words that count a sound rather than name it: "a field of crickets", "a swarm of flies".
+QUANTITY = {'field', 'swarm', 'flock', 'herd', 'group', 'bunch', 'couple', 'lot', 'pair', 'series', 'set', 'pack', 'few',
+            'number', 'round', 'burst', 'sound', 'noise'}
+NOUN_ING = {'ceiling', 'building', 'string', 'ring', 'wing', 'king', 'thing', 'spring', 'swing', 'sling', 'evening',
+            'morning', 'lightning', 'railing', 'bedding', 'clothing', 'wedding', 'pudding', 'ping', 'awning', 'icing',
+            'siding', 'tubing', 'piping', 'wiring', 'plumbing', 'housing', 'bearing', 'landing', 'opening', 'casing',
+            'shingle', 'sing', 'bring', 'sting', 'darling', 'sibling', 'duckling', 'herring', 'pudding', 'ding', 'bling'}
+LINKS = {'at', 'in', 'on', 'with', 'without', 'under', 'over', 'from', 'by', 'near', 'during', 'like', 'into',
+         'through', 'onto', 'against', 'across', 'behind', 'beside', 'while', 'and', 'then', 'being', 'is', 'are'}
+
+
+def _verbish(word):
+    return (len(word) > 4 and word.endswith('ing') and word not in NOUN_ING) or (len(word) > 4 and word.endswith('ed'))
+
+
+GENERIC = {'noise', 'noises', 'sound', 'sounds', 'audio', 'ambience', 'ambient', 'background', 'time', 'times', 'few'}
+
+
+def _verb_s(words, i):
+    """'a dog barks', 'a rooster crows': a word ending in s after a singular source is its verb."""
+    w = words[i]
+    return (len(w) > 3 and w.endswith('s') and not w.endswith(('ss', 'us', 'is', 'ous')) and
+            any(x in ('a', 'an', 'one') for x in words[:i]))
+
+
+def _head(words):
+    """(start, end, person) of the phrase that names the sound source in an everyday description.
+    'a siren wailing' -> 'a siren'; 'a running car engine' -> all of it; 'someone coughing' -> person=True;
+    'a field of crickets' -> 'crickets'."""
+    start, i, content, person = 0, 0, False, False
+    while i < len(words):
+        w = words[i]
+        if w in PEOPLE and not content:
+            person = True
+        elif w == 'of' and content and words[i - 1] in QUANTITY:
+            start, content = i + 1, False  # skip "a field of"
+        elif w in LINKS or (content and (_verbish(w) or _verb_s(words, i))):
+            break
+        elif w not in STOP and w not in DESCRIPTORS and w not in GENERIC and not _verbish(w):
+            content = True
+        i += 1
+    return start, i, person
+
+
+def _source_word(words, start, end):
+    """Index of the head noun: the last naming word of the head phrase, or None."""
+    for k in range(end - 1, start - 1, -1):
+        w = words[k]
+        if w not in STOP and w not in DESCRIPTORS and w not in GENERIC and w not in PEOPLE and w not in QUANTITY \
+                and not _verbish(w) and len(w) >= 3:
+            return k
+    return None
+
+
+def _head_choice(words, hits, compiled, loose):
+    """What names the source in an everyday phrase: a hit, a loose reading dict, or None to keep the default.
+    'a siren wailing' -> siren; 'an airplane flying over' -> airplane; 'a wooden door creaking' -> door;
+    'someone sawing wood' -> sawing; 'people clapping' -> clapping."""
+    if len(words) < 2:
+        return None
+    start, end, person = _head(words)
+    plain = [h for h in hits if not set(h[2]) <= (PEOPLE | GENERIC | QUANTITY)]
+    if person:
+        acts = [k for k, w in enumerate(words) if _verbish(w) and k >= start]
+        for k in acts:
+            for h in sorted(plain, key=lambda h: -(h[1] - h[0])):
+                if h[0] <= k < h[1]:
+                    return h
+            if loose:
+                found = _loose((words[k],), compiled, words[k])
+                if found['catids']:
+                    return found
+        return None
+    k = _source_word(words, start, end)
+    if k is None:
+        return None
+    covering = [h for h in plain if h[0] <= k < h[1]]
+    head = max(covering, key=lambda h: h[1] - h[0]) if covering else None
+    if head is None and loose:
+        found = _loose((words[k],), compiled, words[k])
+        if found['catids']:
+            head = (k, k + 1, (words[k],), set(found['catids']))
+    if head is None:
+        inside = [h for h in plain if h[0] >= start and h[1] <= end]
+        return max(inside, key=lambda h: (h[1], h[1] - h[0]), default=None)
+    return _narrow(head, [h for h in plain if h[1] <= head[0] or h[0] >= head[1]], compiled)
+
+
+def _narrow(head, others, compiled):
+    """Let the other named words pick inside the head's categories: 'car horn' -> the vehicle horn,
+    'chirping birds' -> songbirds (not birds in general), 'a wooden door creaking' -> door creak."""
+    byid = compiled['byid']
+    cat = lambda ids: {byid[c]['category'] for c in ids}
+    vague = lambda ids: all(byid[c]['subcategory'] in ('MISC', 'GENERAL') for c in ids)
+    within = {c for c in head[3] if any(byid[c]['category'] in cat(h[3]) for h in others)}
+    if within and not vague(within):
+        return (head[0], head[1], head[2], within)
+    inner = {c for h in others for c in h[3] if byid[c]['category'] in cat(head[3])}
+    if inner and not vague(inner):
+        return (head[0], head[1], head[2], inner)
+    return head
+
+
 def _loose(words,compiled,query):
     """Everyday words whose UCS synonyms are shared by several subcategories ("airplane", "cow", "siren").
 
@@ -399,6 +522,25 @@ def resolve_query(query,taxonomy=None,aliases=None,loose=False):
     hits=_matches(normalized,compiled['index'],compiled['max_words'])
     best_family=max(familyhits,key=lambda h:h[1]-h[0],default=None)
     best=max(hits,key=lambda h:h[1]-h[0],default=None)
+    choice=_head_choice(normalized,hits,compiled,loose) if (hits or loose) else None
+    if choice and not isinstance(choice,dict) and choice not in hits:
+        # The source noun, read loosely or narrowed by the other words ("a siren wailing", "car horn").
+        used=set(range(choice[0],choice[1]))
+        catids=set(choice[3])
+        if len({compiled['byid'][c]['category'] for c in catids})>1:catids=_refine(normalized,used,catids,compiled)
+        cats={compiled['byid'][c]['category'] for c in catids}
+        for h in hits:  # words that agreed on the category are consumed too ("door wood knock")
+            if {compiled['byid'][c]['category'] for c in h[3]}&cats:used.update(range(h[0],h[1]))
+        rows=[compiled['byid'][c] for c in sorted(catids)]
+        label=(rows[0]['category']+' › '+rows[0]['subcategory']) if len(rows)==1 else ' / '.join(sorted({r['category'] for r in rows}))+' ('+str(len(rows))+' subcategories)'
+        return {'catids':sorted(catids),'label':label,
+                'remaining_query':' '.join(w for i,w in enumerate(tokens(query)) if i not in used),
+                'matched_terms':[' '.join(choice[2])]}
+    if isinstance(choice,dict):  # people make the sound: the action names it ("people clapping")
+        used={i for i,w in enumerate(normalized) if w in set(choice['matched_terms'][0].split())}
+        return {**choice,'remaining_query':' '.join(w for i,w in enumerate(tokens(query)) if i not in used)}
+    if choice and (not best or choice[1]-choice[0]>=best[1]-best[0]):
+        best=choice
     use=best_family if best_family and (not best or best[1]-best[0]<=best_family[1]-best_family[0]) else best
     best_custom=max(customhits,key=lambda h:h[1]-h[0],default=None)
     if best_custom and (not use or best_custom[1]-best_custom[0]>=use[1]-use[0]):use=best_custom

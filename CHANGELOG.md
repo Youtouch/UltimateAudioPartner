@@ -4,6 +4,12 @@ Changes are grouped by capability, newest first within each group. Dates and com
 
 ## Unreleased
 
+- Identify: a clip with several sounds now names each of them ("Also heard: Human > Cough"; `also_heard` in AUDIO_IDENTITY.csv). On 300 layered test scenes the share of sounds named went from 28% to 54%, and wrong extra layers fell from 29% to 17%.
+- Identify: an answer that only the audio fingerprint supports, for a family the tagger did not hear at all, now gives way to what the tagger did hear. First answers on layered scenes went from 71% to 85% right, and single ESC-50 sounds from 62% to 65% (sure answers 85% to 87%; picks 89% to 93%).
+- Search: a long description that names several sounds ("rain, with a dog barking and a door creaking") is split into its sounds, and each one ranks files by what the tagger heard in them. On the layered scenes, the right scene came first 19% of the time instead of 8%, in the top 5 48% instead of 33%, and in the top 20 84% instead of 74%.
+- Picks: a pick for a layered brief must hold every sound the brief names; one that is missing a sound is rejected with the reason.
+- Categories: everyday phrases are read by their main noun ("a dog barks in the distance", "an alarm going off", "someone vacuuming"); 93 of 93 test phrases now land in the right family, from 70.
+- Accuracy: `tools/bench/scene_bench.py` builds 300 layered scenes from ESC-50 with long descriptions and scores identify, search and picks with file names hidden; the ESC-50 score also gives every clip a misleading file name (it fools identify on 2% of clips).
 - Models: the tool loads its models only from its own `models` folder and never contacts a website while it runs (no account, no sign-in, no terms). `tools/fetch_models.py` builds the folder once; `model_store.py status` shows what is installed.
 - Reliability: when a model is missing, tagging, identify, search and picks now stop with a clear message. Before, a failed model load silently marked every file unreadable, and identify then worked from file names alone.
 - Categories: a leftover word that names a sibling subcategory now narrows the match, so "car horn" is VEHICLES › HORN (not CAR), "glass breaking" is GLASS › BREAK and "door wood knock" is DOORS › KNOCK. On ESC-50 these classes scored near zero before.
