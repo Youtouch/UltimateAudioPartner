@@ -268,6 +268,33 @@ The browser saves its file list in AUDIO_VISUALS/browser_list.json and reuses it
 until the library's tag, ledger or descriptor files change, so reopening a large
 library is near instant. Row waveforms load as you scroll, 100 rows at a time.
 
+### Use it from Claude or any AI agent
+
+Ultimate Audio Partner is also an MCP server, so Claude Code, Claude Desktop,
+Cursor and other agents can use your library directly. With Claude Code:
+
+~~~bash
+claude mcp add ultimate-audio-partner -- python /full/path/to/skills/audio-designer/scripts/mcp_server.py --root "/path/to/MySounds"
+~~~
+
+For Claude Desktop, add this to its MCP configuration file
+(Settings > Developer > Edit Config), with your own paths:
+
+~~~json
+{"mcpServers": {"ultimate-audio-partner": {
+  "command": "python",
+  "args": ["/full/path/to/skills/audio-designer/scripts/mcp_server.py", "--root", "/path/to/MySounds"]}}}
+~~~
+
+Use the Python of the environment where you installed requirements.txt. The
+agent gets eight tools: library_status, search_sounds, identify_sound,
+describe_sound, more_like_these, listen_page, get_picks and export_sounds.
+listen_page opens your browser on just the sounds the agent picked; play them,
+press A to like or R to reject, then tell the agent you are done and it reads
+your picks with get_picks. Everything runs on your computer; nothing is
+uploaded. The server loads the library and models in the background when it
+starts, so searches answer in well under a second once it is ready.
+
 ### What is this sound?
 
 ~~~bash

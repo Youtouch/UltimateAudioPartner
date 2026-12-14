@@ -145,6 +145,8 @@ body { grid-template-columns:260px 1fr; }
 .comparecard .measure { padding-top:5px; margin-top:5px; }
 .comparecard .measure b { font-size:12px; }
 #comparestatus { font-size:11px; color:var(--muted); margin:10px 0 0; }
+#listenbanner { flex-basis:100%; border-top:1px solid var(--line); padding-top:7px; font-size:13px; }
+#listenbanner button { margin-left:8px; }
 #demobanner { flex-basis:100%; border-top:1px solid var(--line); padding-top:7px; color:var(--muted); font-size:12px; }
 [hidden] { display:none !important; }
 @media(max-width:1100px) { .workspace.has-file { grid-template-columns:minmax(0,1fr); } #inspector { position:static; grid-row:1; } #spectrogram { height:120px; } }
@@ -163,6 +165,7 @@ body { grid-template-columns:260px 1fr; }
   <span id="status">Loading…</span>
   <label class="toggle" title="Plain explanations of every word and number, example searches, and a guide to what to search for"><input type="checkbox" id="explain"> Explain</label>
   <button id="reload" class="btn" title="Re-read the tag files (the tagging pass may still be adding rows)">Reload</button>
+  <div id="listenbanner" hidden></div>
   <div id="demobanner" hidden>Synthetic demo · tags describe the generator; demo search uses names and generator metadata. Your own library uses the recognition models.</div>
   <div id="examples">
     <label>I need a sound for… <select id="need" class="field" aria-label="What happens in the game">
@@ -305,6 +308,7 @@ const ICON = {
   copy: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V2H2v9h3"/></svg>',
 };
 let D = null, verdicts = {}, filtered = [], shown = 0, current = -1, scores = null, evidence = null, scoreLabel = '';
+let listenSet = null, listenTitle = '';
 let categoryResult = null, pathScores = null, categoryEvidence = null, categoryQuery = '', checkSession = null, matchRequest = 0;
 const state = { bucket: '', tags: [], vtags: [], words: [] };
 const picked = new Set();  // paths ticked for comparison or export
@@ -470,6 +474,23 @@ document.addEventListener('click', e => {
   if (button) { const i = D.rows.findIndex(r => r[0] === button.dataset.comparePlay); if (i >= 0) play(i); }
 }, true);
 
+// A listen list: sounds an agent picked for the user to audition, opened as /?listen=<id>.
+async function loadListen() {
+  const id = new URLSearchParams(location.search).get('listen');
+  if (!id || listenSet) return;
+  try {
+    const res = await fetch('/api/listen?id=' + encodeURIComponent(id), {cache:'no-store'});
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    listenSet = new Set(data.paths); listenTitle = data.title || '';
+    $('#listenbanner').innerHTML = `<b>${esc(listenTitle || 'Sounds picked for you')}</b> · ${data.paths.length} to listen to. ` +
+      'Press ↓ to play each one, A to like it, R to reject it. Your assistant reads your likes when you tell it you are done.' +
+      '<button class="chip" id="listenall">Show the whole library</button>';
+    $('#listenbanner').hidden = false;
+  } catch (e) { toast('Could not open the listen list: ' + e.message); }
+}
+document.addEventListener('click', e => { if (e.target.id === 'listenall') { listenSet = null; $('#listenbanner').hidden = true; apply(); } });
+
 async function load() {
   const request = ++matchRequest;
   const previousPath = current >= 0 && D ? D.rows[current]?.[0] : null;
@@ -481,6 +502,7 @@ async function load() {
   clearComparison();
   D.waveforms = D.waveforms || {};
   $('#demobanner').hidden = !D.demo;
+  await loadListen();
   D.labelIndex = Object.fromEntries(D.labels.map((n, i) => [n, i]));
   D.vocab = D.vocab || []; D.vocabIndex = Object.fromEntries(D.vocab.map((n, i) => [n, i]));
   $('#vtagbox').hidden = !D.vocab.length;
@@ -530,6 +552,7 @@ function apply() {
     if (liked && v !== 'like') continue;
     if (hiderej && v === 'reject') continue;
     if (pathScores && pathScores[r[0]] == null) continue;
+    if (listenSet && !listenSet.has(r[0])) continue;
     if (scores && (r[8] < 0 || scores[r[8]] == null)) continue;
     if (q.length) { const p = r[0].toLowerCase(); if (!q.every(w => p.includes(w))) continue; }
     if (tagIds.length) {

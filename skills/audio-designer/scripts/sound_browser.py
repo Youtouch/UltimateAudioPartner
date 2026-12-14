@@ -415,6 +415,14 @@ class Library:
                                  category=(body.get('category') or '').strip() or None)
         return {'out': str(out.resolve()), 'files': [r['output_file'] for r in rows], 'manifest': str(out.resolve() / 'MANIFEST.csv')}
 
+    def listen(self, listen_id):
+        """A listen list written by the agent plug-in: {'title', 'paths'} for sounds to audition."""
+        import re
+        if not re.fullmatch(r'[0-9a-f]{12,64}', listen_id or ''):
+            raise ValueError('Unknown listen list')
+        data = json.loads((self.metadata_root / 'AUDIO_VISUALS' / 'listen' / f'{listen_id}.json').read_text(encoding='utf-8'))
+        return {'title': str(data.get('title', '')), 'paths': [str(p) for p in data.get('paths', [])]}
+
     def verdicts(self):
         try:
             return json.loads(self.verdicts_path.read_text(encoding='utf-8'))
@@ -480,6 +488,8 @@ def handler(lib):
                     self.wfile.write(body)
                 elif url.path == '/api/search':
                     self.send_json(lib.search(q['q'], float(q.get('precision', .9))))
+                elif url.path == '/api/listen':
+                    self.send_json(lib.listen(q.get('id', '')))
                 elif url.path == '/api/categories':
                     self.send_json(lib.categories())
                 elif url.path == '/api/category-check':

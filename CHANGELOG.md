@@ -4,6 +4,8 @@ Changes are grouped by capability, newest first within each group. Dates and com
 
 ## Unreleased
 
+- Agents: `mcp_server.py` makes the toolkit an MCP server with eight tools, including a listen page that shows the user only the agent's shortlist and reads back their likes.
+- Browser: `?listen=<id>` shows a shortlist with a banner explaining how to like or reject.
 - Identification: `audio_identify.py` says what a sound probably is in one sentence, with a confidence word backed by agreement between the audio, the tagger's labels and the file name.
 - Speed: a local warm search service makes repeat searches about 0.5 s instead of 9 to 13 s on a 35,000-file library; search loads only CLAP's text model and no tagger.
 - Browser: the file list is cached on disk and waveforms load as you scroll; reopening a 35,000-file library went from 16 s to about 0.01 s.
