@@ -37,6 +37,10 @@ AUDIO_AGREES = 25    # the file's own sound ranks in the top N for the brief: th
 NEAR_COPY = 0.985    # CLAP cosine above which two picks are near-copies
 QUIET = -55.0        # loudest 0.4 s below this (LUFS): nearly inaudible
 LEVEL = {'high': 2, 'medium': 1, 'low': 0}
+# Layered briefs ("rain, with a dog barking"). 'soft': any sound the brief names counts as the asked category, and a
+# file where some named sounds were heard but a quieter one was not stays a candidate at lower confidence (the
+# tagger misses about half the quiet layers in a mix). 'strict': every named sound must be heard.
+LAYER_MODE = 'soft'
 
 
 def wanted(brief, taxonomy, aliases=None):
@@ -94,11 +98,16 @@ def grade(c, want, families, byid, need):
         # A layered brief ("rain, with a dog barking"): every sound it names must be heard, not only the first.
         heard = {byid[x['catid']]['category'] for x in card.get('layers') or [] if x.get('catid') in byid}
         heard |= {byid[x['catid']]['category'] for x in (card.get('candidates') or [])[:3] if x.get('catid') in byid}
-        missing = [text for text, fams in need['parts'] if fams and not fams & heard]
-        for text in missing:
-            problems.append(f'"{text}" was not heard in it')
-        if not missing:
-            reasons.append('every sound the brief names was heard: ' + '; '.join(t for t, _ in need['parts']))
+        named = [(text, fams) for text, fams in need['parts'] if fams]
+        missing = [text for text, fams in named if not fams & heard]
+        if LAYER_MODE == 'soft' and len(named) > 1 and len(missing) < len(named):
+            for text in missing:
+                reasons.append(f'"{text}" was not clearly heard in it; listen for it')
+        else:
+            for text in missing:
+                problems.append(f'"{text}" was not heard in it')
+        if named and not missing:
+            reasons.append('every sound the brief names was heard: ' + '; '.join(t for t, _ in named))
     rank = c.get('audio_rank')
     audio_agrees = rank is not None and rank <= AUDIO_AGREES
     if audio_agrees:
@@ -128,7 +137,10 @@ def grade(c, want, families, byid, need):
         level = 'medium'  # one reading on the category, or the sound itself matches the words
     else:
         level = 'low'
-    return {'passed': not problems, 'confidence': level, 'reasons': reasons, 'problems': problems}
+    if missing and not problems:
+        level = {'high': 'medium', 'medium': 'low'}.get(level, 'low')  # a named sound was not heard: one step down
+    return {'passed': not problems, 'confidence': level, 'reasons': reasons, 'problems': problems,
+            'parts_heard': len(need.get('parts') or []) - len(missing)}
 
 
 def _candidate(index, i, result, filters, identity):
@@ -156,8 +168,11 @@ def pick(root, brief, count=1, min_seconds=None, max_seconds=None, loop=False, a
     need = {'min_seconds': min_seconds, 'max_seconds': max_seconds, 'loop': bool(loop),
             'avoid': [w.strip().lower() for w in avoid if w and w.strip()]}
     text, filters = index.parse(brief)
-    need['parts'] = [(p, {byid[c]['category'] for c in wanted(p, taxonomy)[0] if c in byid})
-                     for p in index._parts(text)]
+    parts = [(p, wanted(p, taxonomy)[0]) for p in index._parts(text)]
+    need['parts'] = [(p, {byid[c]['category'] for c in ids if c in byid}) for p, ids in parts]
+    if LAYER_MODE == 'soft' and len(parts) > 1:  # each named sound is a category the brief asks for
+        want = set(want).union(*(ids for _, ids in parts))
+        families = {byid[c]['category'] for c in want if c in byid}
     where = {p: i for i, p in enumerate(index.paths)}
     skip = {str(p).replace('\\', '/') for p in exclude} | rejected_by_user(index.metadata_root)
     groups = {}
@@ -183,13 +198,14 @@ def pick(root, brief, count=1, min_seconds=None, max_seconds=None, loop=False, a
             g = grade(c, want, families, byid, need)
             graded.append({'path': c['path'], 'confidence': g['confidence'], 'reasons': g['reasons'],
                            'problems': g['problems'], 'seconds': round(c['seconds'], 2), 'words': c['words'],
-                           'identity': card.get('summary', ''), 'round': n + 1, '_score': c['search_score'], '_i': i})
+                           'identity': card.get('summary', ''), 'round': n + 1, '_score': c['search_score'], '_i': i,
+                           '_heard': g['parts_heard']})
             passed_here += not g['problems']
         rounds.append({'query': query, 'read': len(fresh), 'passed': passed_here})
         # Best first: confidence, then the earliest round and the search's own ranking; no copies of a pick.
         picks, copies = [], {}
         for e in sorted((e for e in graded if not e['problems']),
-                        key=lambda e: (-LEVEL[e['confidence']], e['round'], -e['_score'])):
+                        key=lambda e: (-LEVEL[e['confidence']], -e['_heard'], e['round'], -e['_score'])):
             if len(picks) >= count:
                 break
             copy = _copy_of(e, picks, index, groups)
@@ -202,7 +218,7 @@ def pick(root, brief, count=1, min_seconds=None, max_seconds=None, loop=False, a
             e['problems'].append(f'a copy or near-copy of {copies[e["path"]]}')
     rejected = [e for e in graded if e['problems']]
     for e in picks + rejected:
-        e.pop('_score', None), e.pop('_i', None)
+        e.pop('_score', None), e.pop('_i', None), e.pop('_heard', None)
     verdict = _verdict(picks, count, want, label)
     return {'brief': brief, 'category': label or None, 'measured_words': filters, 'need': need,
             'picks': picks, 'rejected': rejected[:10], 'rejected_total': len(rejected), 'rounds': rounds,
@@ -345,8 +361,19 @@ def check():
     g = grade({**base, 'recognition_status': 'digital silence', 'card': {}}, want, families, byid, {})
     assert not g['passed'], g
     layered = {'parts': [('wooden door slam', {'DOORS'}), ('rain', {'WATER'})]}
-    g = grade({**base, 'card': card(door, 'sure')}, want, families, byid, layered)
-    assert not g['passed'] and g['problems'] == ['"rain" was not heard in it'], g
+    g = grade({**base, 'card': card(door, 'sure')}, want, families, byid, layered)  # soft: a quiet layer unheard
+    assert g['passed'] and g['confidence'] == 'medium' and g['parts_heard'] == 1, g
+    assert any('"rain" was not clearly heard' in r for r in g['reasons']), g
+    g = grade({**base, 'card': card(water, 'sure')}, want, families, byid,  # nothing it names heard: rejected
+              {'parts': [('wooden door slam', {'DOORS'}), ('dog bark', {'ANIMALS'})]})
+    assert not g['passed'] and len([p for p in g['problems'] if 'was not heard' in p]) == 2, g
+    global LAYER_MODE
+    LAYER_MODE = 'strict'
+    try:
+        g = grade({**base, 'card': card(door, 'sure')}, want, families, byid, layered)
+        assert not g['passed'] and g['problems'] == ['"rain" was not heard in it'], g
+    finally:
+        LAYER_MODE = 'soft'
     g = grade({**base, 'card': {**card(door, 'sure'), 'layers': [{'catid': water}]}}, want, families, byid, layered)
     assert g['passed'] and not g['problems'], g
     assert parse_cue('rain loop | count=3 loop min=5 avoid=thunder') == {

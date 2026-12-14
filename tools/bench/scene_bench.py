@@ -302,15 +302,10 @@ def search(a):
     _write(a.out, report, rows)
 
 
-def picks(a):
-    """Each long description as a brief for one automatic pick: does the pick hold every sound it names?"""
+def _pick_rows(root, index, briefs, truth):
     import audio_pick
-    from audio_search import Index
-    root = a.scenes / 'audio'
-    index = Index(root)
-    truth = {s['filename']: set(s['sources'].split()) for s in scenes(a.scenes)}
-    rows, started = [], time.time()
-    for s in scenes(a.scenes):
+    rows = []
+    for s in briefs:
         want = set(s['sources'].split())
         got = audio_pick.pick(root, s['description'], count=1, index=index)
         first = got['picks'][0] if got['picks'] else None
@@ -319,17 +314,56 @@ def picks(a):
         rows.append({'scene': s['filename'], 'description': s['description'], 'pick': name,
                      'confidence': first['confidence'] if first else None,
                      'every': bool(first) and want <= held, 'some': bool(want & held), 'exact': name == s['filename'],
-                     'problems': first.get('problems', []) if first else [], 'verdict': got.get('verdict')})
+                     'reasons': first.get('reasons', []) if first else [],
+                     'why_none': [p for e in got.get('rejected', [])[:3] for p in e['problems']] if not first else [],
+                     'verdict': got.get('verdict')})
+    return rows
+
+
+def _pick_report(rows):
     n = max(1, len(rows))
     by = defaultdict(list)
     for r in rows:
         by[r['confidence']].append(r)
-    report = {'briefs': len(rows), 'pick_holds_every_sound': round(sum(r['every'] for r in rows) / n, 3),
-              'pick_holds_some_sound': round(sum(r['some'] for r in rows) / n, 3),
-              'pick_is_the_scene_described': round(sum(r['exact'] for r in rows) / n, 3),
-              'by_confidence': {str(k): {'picks': len(v), 'every': round(sum(r['every'] for r in v) / len(v), 3)}
-                                for k, v in by.items()},
-              'seconds_per_brief': round((time.time() - started) / n, 3)}
+    why = defaultdict(int)
+    for r in rows:
+        for p in r['why_none']:
+            why[p.split(' (')[0].split('"')[0].strip() or p] += 1
+    return {'briefs': len(rows), 'pick_holds_every_sound': round(sum(r['every'] for r in rows) / n, 3),
+            'pick_holds_some_sound': round(sum(r['some'] for r in rows) / n, 3),
+            'pick_is_the_scene_described': round(sum(r['exact'] for r in rows) / n, 3),
+            'no_pick': round(sum(r['pick'] is None for r in rows) / n, 3),
+            'by_confidence': {str(k): {'picks': len(v), 'every': round(sum(r['every'] for r in v) / len(v), 3),
+                                       'exact': round(sum(r['exact'] for r in v) / len(v), 3)}
+                              for k, v in by.items()},
+            'why_no_pick': dict(sorted(why.items(), key=lambda kv: -kv[1])[:8])}
+
+
+def picks(a):
+    """Each long description as a brief for one automatic pick: does the pick hold every sound it names?"""
+    import audio_pick
+    from audio_search import Index
+    root = a.scenes / 'audio'
+    index = Index(root)
+    briefs = list(scenes(a.scenes))
+    truth = {s['filename']: set(s['sources'].split()) for s in briefs}
+    default = audio_pick.LAYER_MODE
+    compare = {}
+    for mode in ('strict', 'soft'):  # how layered briefs are checked, on the same scenes (printed to stderr)
+        if mode == default:
+            continue
+        audio_pick.LAYER_MODE = mode
+        try:
+            compare[mode] = {k: v for k, v in _pick_report(_pick_rows(root, index, briefs, truth)).items()
+                             if k != 'why_no_pick'}
+        finally:
+            audio_pick.LAYER_MODE = default
+    started = time.time()
+    rows = _pick_rows(root, index, briefs, truth)
+    report = _pick_report(rows)
+    report['seconds_per_brief'] = round((time.time() - started) / max(1, len(rows)), 3)
+    compare[default] = {k: v for k, v in report.items() if k != 'why_no_pick'}
+    print(json.dumps({'layer_modes': compare}, indent=1), file=sys.stderr)
     _write(a.out, report, rows)
 
 
