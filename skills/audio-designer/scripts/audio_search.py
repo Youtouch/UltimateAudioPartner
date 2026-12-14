@@ -264,7 +264,7 @@ class Index:
         label = np.array([max([s * lab.get(n, 0.0) for n, s in wanted.items()] or [0.0]) for lab in self.labels])
         return {'audio': audio, 'name': name, 'label': label}, wanted, {'audio': 1.0, 'name': 1.0, 'label': weight}
 
-    part_mode = 'min'   # how the parts of a layered description combine: 'min', 'sum' or 'off'
+    part_mode = 'label_min'  # how parts of a layered description combine: 'label_min', 'label_sum', 'min', 'sum', 'off'
     part_k = RRF_K
     part_weight = 1.0
 
@@ -315,14 +315,19 @@ class Index:
                 # part, so only files that hold every sound gain; 'sum' credits each part separately.
                 per = []
                 for (part_scores, part_wanted, part_weights), _ in parts:
-                    part, _ = fuse_one(part_scores, part_wanted, part_weights, mask)
+                    if self.part_mode.startswith('label'):
+                        # What the tagger heard in each file: quieter layers show up in its labels even when the
+                        # file's single audio fingerprint is dominated by the loudest sound.
+                        part = np.where(mask, part_scores['label'], 0.0) if mask is not None else part_scores['label']
+                    else:
+                        part, _ = fuse_one(part_scores, part_wanted, part_weights, mask)
                     order = np.argsort(-part)
                     order = order[part[order] > 0]
                     r = np.zeros(len(self.paths))
                     r[order] = 1.0 / (self.part_k + np.arange(len(order)))
                     per.append(r)
                 per = np.array(per)
-                extra = per.min(axis=0) * len(per) if self.part_mode == 'min' else per.sum(axis=0)
+                extra = per.min(axis=0) * len(per) if self.part_mode in ('min', 'label_min') else per.sum(axis=0)
                 fused = fused + extra * self.part_weight
             return fused, ranks
 
