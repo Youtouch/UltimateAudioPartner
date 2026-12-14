@@ -302,12 +302,43 @@ def search(a):
     _write(a.out, report, rows)
 
 
+def picks(a):
+    """Each long description as a brief for one automatic pick: does the pick hold every sound it names?"""
+    import audio_pick
+    from audio_search import Index
+    root = a.scenes / 'audio'
+    index = Index(root)
+    truth = {s['filename']: set(s['sources'].split()) for s in scenes(a.scenes)}
+    rows, started = [], time.time()
+    for s in scenes(a.scenes):
+        want = set(s['sources'].split())
+        got = audio_pick.pick(root, s['description'], count=1, index=index)
+        first = got['picks'][0] if got['picks'] else None
+        name = Path(first['path']).name if first else None
+        held = truth.get(name, set())
+        rows.append({'scene': s['filename'], 'description': s['description'], 'pick': name,
+                     'confidence': first['confidence'] if first else None,
+                     'every': bool(first) and want <= held, 'some': bool(want & held), 'exact': name == s['filename'],
+                     'problems': first.get('problems', []) if first else [], 'verdict': got.get('verdict')})
+    n = max(1, len(rows))
+    by = defaultdict(list)
+    for r in rows:
+        by[r['confidence']].append(r)
+    report = {'briefs': len(rows), 'pick_holds_every_sound': round(sum(r['every'] for r in rows) / n, 3),
+              'pick_holds_some_sound': round(sum(r['some'] for r in rows) / n, 3),
+              'pick_is_the_scene_described': round(sum(r['exact'] for r in rows) / n, 3),
+              'by_confidence': {str(k): {'picks': len(v), 'every': round(sum(r['every'] for r in v) / len(v), 3)}
+                                for k, v in by.items()},
+              'seconds_per_brief': round((time.time() - started) / n, 3)}
+    _write(a.out, report, rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                      epilog='Example: python tools/bench/scene_bench.py build --esc50 ESC-50-master --out scenes',
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('cmd', choices=['build', 'identify', 'search'],
-                        help='build makes the scenes; identify and search score them')
+    parser.add_argument('cmd', choices=['build', 'identify', 'search', 'picks'],
+                        help='build makes the scenes; identify, search and picks score them')
     parser.add_argument('--esc50', type=Path, help='build: an ESC-50 checkout (meta/esc50.csv and audio/)')
     parser.add_argument('--scenes', type=Path, help='identify, search: the folder build wrote')
     parser.add_argument('--out', type=Path, help='build: the folder to write; identify, search: the JSON report')
@@ -321,7 +352,7 @@ def main():
         return build(a)
     if not a.scenes:
         parser.error(f'{a.cmd} needs --scenes')
-    return identify(a) if a.cmd == 'identify' else search(a)
+    return {'identify': identify, 'search': search, 'picks': picks}[a.cmd](a)
 
 
 if __name__ == '__main__':

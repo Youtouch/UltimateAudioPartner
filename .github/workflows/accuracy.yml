@@ -178,12 +178,16 @@ jobs:
       - name: Score long-description search on scenes
         run: python tools/bench/scene_bench.py search --scenes scenes --out scene-search.json > scene-search-summary.json
 
+      - name: Score automatic picks for long descriptions
+        run: python tools/bench/scene_bench.py picks --scenes scenes --out scene-picks.json > scene-picks-summary.json
+
       - name: Show the scene scores
         if: always()
         run: |
-          cat scene-identify-summary.json scene-search-summary.json || true
+          cat scene-identify-summary.json scene-search-summary.json scene-picks-summary.json || true
           python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-identify.json'))['rows']]" || true
           python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-search.json'))['rows']]" || true
+          python -c "import json; [print(json.dumps(r)) for r in json.load(open('scene-picks.json'))['rows']]" || true
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -192,6 +196,7 @@ jobs:
           path: |
             scene-identify.json
             scene-search.json
+            scene-picks.json
 
   models:
     runs-on: ubuntu-latest
