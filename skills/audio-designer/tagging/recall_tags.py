@@ -217,9 +217,18 @@ def identify_source(root,paths,index,progress=print):
         progress(f'{IDENTITY_FILE} is older than AUDIO_TAGS.csv; run scripts/audio_identify.py --all again to use it')
         return out
     where={p:i for i,p in enumerate(paths)}
+    # On ESC-50 a "likely" row names the right family 91% of the time but the right subcategory only 13%,
+    # so it vouches for every subcategory of its family; a "sure" row vouches for its own subcategory.
+    family=defaultdict(list)
+    for r in taxonomy_module().load_taxonomy():family[r['category']].append(r['catid'])
+    category={c:cat for cat,ids in family.items() for c in ids}
     for row in read_rows(path):
-        i=where.get(relative_path(row.get('relative_path',''))); j=index.get(row.get('catid',''))
-        if i is not None and j is not None and row.get('confidence') in ('sure','likely'):out[i,j]=True
+        i=where.get(relative_path(row.get('relative_path',''))); cid=row.get('catid','')
+        if i is None or cid not in index:continue
+        if row.get('confidence')=='sure':out[i,index[cid]]=True
+        elif row.get('confidence')=='likely':
+            for c in family.get(category.get(cid),[cid]):
+                if c in index:out[i,index[c]]=True
     return out
 
 

@@ -39,6 +39,13 @@ def check():
             sources={x['path']:x['sources'] for x in found['results']}
             assert sources=={'Pack/UIClick_test.wav':['name'],'Other/opaque.wav':['identify']},sources
             assert not r.query_catalog(root,'DOORWood',manifest_path=root/'AUDIO_RECALL_identify.json')['results']
+            # A likely row vouches for its whole family: right family 91%, right subcategory 13% on ESC-50.
+            with (root/'AUDIO_IDENTITY.csv').open('a',newline='') as f:
+                csv.DictWriter(f,fieldnames=['relative_path','catid','confidence']).writerow(
+                    dict(relative_path='Other/opaque.wav',catid='DOORWood',confidence='likely'))
+            r.build(root,root/'AUDIO_RECALL_likely.json',progress=lambda x:None)
+            knock=r.query_catalog(root,'DOORKnck',manifest_path=root/'AUDIO_RECALL_likely.json')['results']
+            assert [x['path'] for x in knock]==['Other/opaque.wav'],knock
     print('PASS category catalogue: no model cache, full candidates, honest evidence, Y/N persistence, immutable output, freshness, identify source')
 
 if __name__=='__main__':check()

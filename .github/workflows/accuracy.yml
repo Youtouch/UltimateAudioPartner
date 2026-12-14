@@ -1,6 +1,7 @@
 # Scores sound identification and automatic picks with the real models on ESC-50 (2,000 labelled clips),
 # so accuracy is measured without anyone listening. Run it from the Actions tab, or let a pull request that
-# touches identification run it. Results: the job summary and the "accuracy" artifact.
+# touches identification run it. Results: the job summary and the "accuracy" artifact. A second job compares the
+# search model (LAION CLAP) with GLAP on the same clips.
 name: Accuracy
 
 on:
@@ -87,7 +88,9 @@ jobs:
 
       - name: Write the summary
         if: always()
-        run: python tools/bench/accuracy_summary.py identify-summary.json picks-summary.json >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          python tools/bench/accuracy_summary.py identify-summary.json picks-summary.json | tee -a "$GITHUB_STEP_SUMMARY"
+          cat identify-summary.json picks-summary.json || true   # also in the log, readable where artifacts are not
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -98,3 +101,57 @@ jobs:
             picks.json
             identify-summary.json
             picks-summary.json
+
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      UAP_SERVICE: 'off'
+      HF_HOME: ${{ github.workspace }}/.hf
+      TOKENIZERS_PARALLELISM: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install FFmpeg, the Python requirements (CPU PyTorch) and GLAP
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt
+          python -m pip install glap-model || echo "GLAP did not install; the comparison reports it"
+
+      - name: Restore models and the dataset
+        uses: actions/cache@v4
+        with:
+          path: |
+            .hf
+            ESC-50-master
+            ~/.cache/torch/hub/checkpoints
+          key: accuracy-glap-esc50-v2
+
+      - name: Download ESC-50
+        run: |
+          if [ ! -f ESC-50-master/meta/esc50.csv ]; then
+            curl -sSL -o esc50.zip https://github.com/karoldvl/ESC-50/archive/refs/heads/master.zip
+            unzip -q esc50.zip && rm esc50.zip
+          fi
+
+      - name: Compare CLAP and GLAP
+        run: python tools/bench/embed_compare.py --esc50 ESC-50-master --models clap glap --out models.json
+
+      - name: Write the summary
+        if: always()
+        run: |
+          python tools/bench/accuracy_summary.py --models models.json | tee -a "$GITHUB_STEP_SUMMARY"
+          cat models.json || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: models
+          path: models.json

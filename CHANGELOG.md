@@ -4,6 +4,13 @@ Changes are grouped by capability, newest first within each group. Dates and com
 
 ## Unreleased
 
+- Categories: a leftover word that names a sibling subcategory now narrows the match, so "car horn" is VEHICLES › HORN (not CAR), "glass breaking" is GLASS › BREAK and "door wood knock" is DOORS › KNOCK. On ESC-50 these classes scored near zero before.
+- Identify: a "likely" answer now names the family first ("Most likely Doors, perhaps Wood or Knock"), and in search it vouches for the whole family. On ESC-50, likely answers had the right family 91% of the time and the right subcategory 13%.
+- Making: `audio_make.py loop` makes a seamless loop from a sound that does not loop, and `vary` makes checked variations of a one-shot; agents use `make_loop` and `make_variations`, and `pick_sounds` lists them as next steps when the right sound does not loop or too few takes passed.
+- Accuracy: the workflow also compares the search model (LAION CLAP) with GLAP on ESC-50 (`tools/bench/embed_compare.py`): zero-shot labelling and search precision. Measured on all 2000 clips: GLAP labels 86% right against CLAP's 83%, search precision at 10 is a tie (91% and 92%), and GLAP is a 3.2 GB download with vectors twice the size, so CLAP stays the search model.
+- Export: files are grouped into game events (`--event`); SOUND_EVENTS.json lists each event's variations, and `--engine godot` writes a Godot 4 AudioStreamRandomizer resource per event.
+- Agents: `audio_pick.py --list` and the `pick_sound_list` tool pick a whole scene or cue list at once, one checked brief per line, without using a file twice.
+- Search: `audio_search.py like --file` and the `find_similar` tool find library sounds that sound like a clip from outside the library.
 - Agents: `audio_pick.py` and the `pick_sounds` tool choose sounds with no listening step. Each candidate is re-identified, measured and checked against the brief (category, the audio itself, measured words, length, loop, audibility, clipping, avoided words, near-copies); failures are dropped with the reason, the search retries with the category's own descriptions, and every pick carries a high, medium or low confidence with reasons. Sounds a person rejected are never picked.
 - Identification: `audio_identify.py --root <library> --all` identifies every file at once into AUDIO_IDENTITY.csv (about 12 s for 35,000 files); the category catalogue uses its sure and likely rows as an "identify" source; the browser shows a **What is it** line; the `identify_library` tool runs both steps.
 - Accuracy: a GitHub Actions workflow scores identification and automatic picks with the real models on ESC-50, including how often each confidence level is right (`tools/bench/pick_bench.py`, `accuracy_summary.py`).

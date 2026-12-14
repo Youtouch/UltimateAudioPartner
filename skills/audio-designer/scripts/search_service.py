@@ -89,6 +89,9 @@ class Service:
             if command == 'find':
                 return audio_search.find_json(root, request['query'], request.get('top', 20),
                                               request.get('precision', .9), index=lambda: self.index(root))
+            if command == 'like' and request.get('files'):
+                return audio_search.like_files(self.index(root), request['files'], request.get('rejected_files') or [],
+                                               request.get('avoid'), request.get('min_seconds', 0), request.get('top', 20))
             if command == 'like':
                 return audio_search.like(self.index(root), request['approved'], request.get('rejected', []),
                                          request.get('avoid'), request.get('min_seconds', 0), request.get('top', 20),
@@ -101,6 +104,9 @@ class Service:
                 return audio_pick.pick(root, request['brief'], request.get('count', 1), request.get('min_seconds'),
                                        request.get('max_seconds'), request.get('loop', False), request.get('avoid') or [],
                                        request.get('exclude') or [], index=self.index(root))
+            if command == 'pick_list':
+                import audio_pick
+                return audio_pick.pick_list(root, request['items'], index=self.index(root))
             if command == 'ping':
                 return {'pong': True}
             if command == 'warm':

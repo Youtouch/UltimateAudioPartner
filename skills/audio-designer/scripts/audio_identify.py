@@ -171,7 +171,12 @@ def sentence(card):
     if status != 'recognised':
         return f"Not identified: {status}."
     lead = {'sure': 'This is', 'likely': 'Most likely', 'a guess': 'Maybe', 'unknown': 'Unclear'}[card['confidence']]
-    if best:
+    if best and card['confidence'] == 'likely':
+        # Measured on ESC-50: likely is the right family 91% of the time, the right subcategory 13%.
+        kinds = [best['subcategory']] + [c['subcategory'] for c in card['candidates'][1:]
+                                         if c['category'] == best['category'] and c['subcategory'] != best['subcategory']]
+        parts.append(f"Most likely {best['category']}, perhaps {' or '.join(kinds[:3])}.")
+    elif best:
         what = f"{best['category']} > {best['subcategory']}"
         explanation = best['explanation'].split('. ')[0].rstrip('.')
         parts.append(f"{lead} {what}" + (f" ({explanation})" if explanation else '') + '.')
@@ -373,6 +378,7 @@ def check():
             'seconds': 0.42, 'recognition_status': 'recognised'}
     text = sentence(card)
     assert text.startswith('Most likely') and 'Door' in text and '0.42 s' in text, text
+    assert text.startswith('Most likely ' + c[0]['category'] + ', perhaps'), text
     assert sentence({'recognition_status': 'digital silence', 'candidates': []}).startswith('Not identified')
     # Zero-shot shares sum to at most one and keep order.
     means = np.eye(4, dtype='<f4')
