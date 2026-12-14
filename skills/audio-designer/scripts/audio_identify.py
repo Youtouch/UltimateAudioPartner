@@ -36,7 +36,7 @@ import ucs  # noqa: E402
 SCALE = 100.0   # CLAP's similarity-to-logit scale: softmax over categories with it gives a relative share
 TOP = 3
 IDENTITY_FILE = 'AUDIO_IDENTITY.csv'
-IDENTITY_FIELDS = ['relative_path', 'catid', 'category', 'subcategory', 'confidence', 'support', 'alternatives',
+IDENTITY_FIELDS = ['relative_path', 'catid', 'category', 'subcategory', 'confidence', 'support', 'alternatives', 'also_heard',
                    'summary']
 
 
@@ -152,6 +152,31 @@ def combine(audio, label, name, byid):
     return out
 
 
+LAYER_MIN = 0.2    # a second sound must be heard at least this clearly by the tagger...
+LAYER_SHARE = 0.3  # ...and at least this share of the strongest label
+
+
+def layers(candidates, label, byid, keep=3):
+    """Every separate sound heard, loudest first: the answer, then other families the tagger heard clearly.
+    Rain with a dog barking gives [Rain, Dog]; a dog alone gives [Dog] (its 'Animal' label is the same family)."""
+    if not candidates:
+        return []
+    out = [{'catid': candidates[0]['catid'], 'category': candidates[0]['category'],
+            'subcategory': candidates[0]['subcategory'], 'from': 'answer'}]
+    seen = {byid[candidates[0]['catid']]['category']}
+    top = max(label.values(), default=0.0)
+    for cid, score in label.items():
+        family = byid[cid]['category']
+        if family in seen or score < max(LAYER_MIN, LAYER_SHARE * top):
+            continue
+        seen.add(family)
+        out.append({'catid': cid, 'category': family.title(), 'subcategory': byid[cid]['subcategory'].title(),
+                    'from': 'labels', 'score': round(score, 3)})
+        if len(out) == keep:
+            break
+    return out
+
+
 def confidence(best):
     if not best:
         return 'unknown'
@@ -180,6 +205,9 @@ def sentence(card):
         what = f"{best['category']} > {best['subcategory']}"
         explanation = best['explanation'].split('. ')[0].rstrip('.')
         parts.append(f"{lead} {what}" + (f" ({explanation})" if explanation else '') + '.')
+    also = card.get('layers', [])[1:]
+    if also:
+        parts.append('Also heard: ' + ', '.join(f"{c['category']} > {c['subcategory']}" for c in also) + '.')
     heard = ', '.join(list(card['labels'])[:3])
     if heard:
         parts.append(f"Heard as {heard}.")
@@ -212,6 +240,7 @@ def card_for(path, labels, vector, measures, table_words, extra, catids, means, 
                          'name': sorted(name)},
             **extra}
     card['confidence'] = confidence(candidates[0] if candidates else None)
+    card['layers'] = layers(candidates, label, byid)
     card['summary'] = sentence(card)
     return card
 
@@ -319,6 +348,7 @@ def identity_rows(cards):
                      'category': best.get('category', ''), 'subcategory': best.get('subcategory', ''),
                      'confidence': card.get('confidence', 'unknown'), 'support': '+'.join(best.get('support', [])),
                      'alternatives': ' '.join(c['catid'] for c in card.get('candidates', [])[1:]),
+                     'also_heard': ' '.join(c['catid'] for c in card.get('layers', [])[1:]),
                      'summary': card.get('summary', '')})
     return rows
 
@@ -380,6 +410,14 @@ def check():
     assert text.startswith('Most likely') and 'Door' in text and '0.42 s' in text, text
     assert text.startswith('Most likely ' + c[0]['category'] + ', perhaps'), text
     assert sentence({'recognition_status': 'digital silence', 'candidates': []}).startswith('Not identified')
+    # Layers: a second family heard clearly is named; the same family or a faint label is not.
+    dog = next(r['catid'] for r in taxonomy if r['catid'] == 'ANMLDog')
+    rain = c[0]['catid']
+    got = layers(c, {rain: 0.9, dog: 0.6, other: 0.1}, byid)
+    assert [x['catid'] for x in got] == [rain, dog], got
+    assert [x['catid'] for x in layers(c, {rain: 0.9, b: 0.8}, byid)] == [rain], 'same family is one sound'
+    card['layers'] = got
+    assert 'Also heard: Animals > Dog' in sentence(card), sentence(card)
     # Zero-shot shares sum to at most one and keep order.
     means = np.eye(4, dtype='<f4')
     got = audio_reading(np.array([0.9, 0.1, 0, 0], '<f4'), list('wxyz'), means)

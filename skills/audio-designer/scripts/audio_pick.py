@@ -89,6 +89,16 @@ def grade(c, want, families, byid, need):
             reasons.append(f'identity unclear (a guess: {said})')
     elif said != 'not identified':
         reasons.append(f'identified as {said} ({identity})')
+    missing = []
+    if need.get('parts'):
+        # A layered brief ("rain, with a dog barking"): every sound it names must be heard, not only the first.
+        heard = {byid[x['catid']]['category'] for x in card.get('layers') or [] if x.get('catid') in byid}
+        heard |= {byid[x['catid']]['category'] for x in (card.get('candidates') or [])[:3] if x.get('catid') in byid}
+        missing = [text for text, fams in need['parts'] if fams and not fams & heard]
+        for text in missing:
+            problems.append(f'"{text}" was not heard in it')
+        if not missing:
+            reasons.append('every sound the brief names was heard: ' + '; '.join(t for t, _ in need['parts']))
     rank = c.get('audio_rank')
     audio_agrees = rank is not None and rank <= AUDIO_AGREES
     if audio_agrees:
@@ -146,6 +156,8 @@ def pick(root, brief, count=1, min_seconds=None, max_seconds=None, loop=False, a
     need = {'min_seconds': min_seconds, 'max_seconds': max_seconds, 'loop': bool(loop),
             'avoid': [w.strip().lower() for w in avoid if w and w.strip()]}
     text, filters = index.parse(brief)
+    need['parts'] = [(p, {byid[c]['category'] for c in wanted(p, taxonomy)[0] if c in byid})
+                     for p in index._parts(text)]
     where = {p: i for i, p in enumerate(index.paths)}
     skip = {str(p).replace('\\', '/') for p in exclude} | rejected_by_user(index.metadata_root)
     groups = {}
@@ -332,6 +344,11 @@ def check():
     assert g['problems'] == ['mentions "cartoon", which the brief avoids'], g
     g = grade({**base, 'recognition_status': 'digital silence', 'card': {}}, want, families, byid, {})
     assert not g['passed'], g
+    layered = {'parts': [('wooden door slam', {'DOORS'}), ('rain', {'WATER'})]}
+    g = grade({**base, 'card': card(door, 'sure')}, want, families, byid, layered)
+    assert not g['passed'] and g['problems'] == ['"rain" was not heard in it'], g
+    g = grade({**base, 'card': {**card(door, 'sure'), 'layers': [{'catid': water}]}}, want, families, byid, layered)
+    assert g['passed'] and not g['problems'], g
     assert parse_cue('rain loop | count=3 loop min=5 avoid=thunder') == {
         'brief': 'rain loop', 'count': 3, 'loop': True, 'min_seconds': 5.0, 'avoid': ['thunder']}
     assert parse_cue('door slam') == {'brief': 'door slam'}
