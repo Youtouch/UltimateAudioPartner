@@ -58,6 +58,17 @@ def score(rows, key):
     return {'top1': round(hit1 / n, 3), 'top3': round(hit3 / n, 3), 'family': round(fam / n, 3)}
 
 
+def mapping_gaps():
+    """Print to stderr the tagger labels no UCS subcategory maps, and extra mappings naming no tagger label."""
+    from audio_tag import label_names
+    names = label_names()
+    names = set(names.values() if isinstance(names, dict) else names)
+    index = audio_identify.label_index(ucs.load_taxonomy())
+    extra = {label for label, _, _ in audio_identify.more_mappings()}
+    print(json.dumps({'mapping_gaps': {'tagger_labels': len(names), 'unmapped': sorted(names - set(index)),
+                                       'extra_not_a_tagger_label': sorted(extra - names)}}), file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                      epilog='Example: python tools/bench/identify_bench.py --esc50 ESC-50-master --limit 5',
@@ -70,6 +81,7 @@ def main():
     a = parser.parse_args()
 
     from audio_tag import decode, embed_audio, embed_text, recognition_status, summarise, tag_samples, CLAP_WINDOW
+    mapping_gaps()
     items = esc50(a.esc50) if a.esc50 else folders(a.folders)
     if a.limit:
         seen = Counter()

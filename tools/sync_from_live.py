@@ -15,7 +15,7 @@ import tempfile
 import zlib
 
 PUBLISH_TAGGING = {'ucs.py', 'ucs_mapping.json', 'ucs_tests.py', 'recall_tags.py', 'recall_tests.py', 'vocab_tags.py', 'self_tests.py', 'label_rules.py', 'label_self_tests.py', 'label_decisions_v2.json',
-                   'label_decisions_v3.json', 'game_vocab.py', 'vocabulary_synonyms.csv', 'vocabulary.csv'}
+                   'label_decisions_v3.json', 'audioset_more.json', 'game_vocab.py', 'vocabulary_synonyms.csv', 'vocabulary.csv'}
 PUBLISH_RENDER = {'render_mix.py', 'render_tests.py', 'README.md'}
 PUBLISH_MIX = {'mix_check.py', 'calibration_tests.py', 'README.md'}
 PUBLISH_BENCH = set()
