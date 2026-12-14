@@ -101,6 +101,7 @@ jobs:
         run: |
           python tools/bench/accuracy_summary.py identify-summary.json picks-summary.json | tee -a "$GITHUB_STEP_SUMMARY"
           cat identify-summary.json picks-summary.json || true   # also in the log, readable where artifacts are not
+          python -c "import json; [print(json.dumps({k: r.get(k) for k in ('class', 'combined', 'tagger', 'audio_reading', 'confidence')})) for r in json.load(open('identify.json'))['rows'] if not r.get('skipped')]" || true
 
       - uses: actions/upload-artifact@v4
         if: always()

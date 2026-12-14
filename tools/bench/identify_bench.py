@@ -111,6 +111,8 @@ def main():
                          'combined': [c['catid'] for c in card['candidates']],
                          'audio': list(audio_identify.audio_reading(vector, catids, means))[:3],
                          'labels': list(audio_identify.label_reading(tags['labels'], taxonomy))[:3],
+                         'tagger': {k: round(v, 3) for k, v in list(tags['labels'].items())[:10]},
+                         'audio_reading': {k: round(v, 3) for k, v in list(readings['audio'].items())},
                          'confidence': card['confidence'], 'zero_shot_ok': zero_shot == cls,
                          'decoy': decoy, 'wrong_name': [c['catid'] for c in wrong['candidates']],
                          'wrong_name_confidence': wrong['confidence'],
