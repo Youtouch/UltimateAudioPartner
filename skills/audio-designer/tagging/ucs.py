@@ -276,6 +276,9 @@ def _compile(taxonomy):
       'can being opened':['FOODDrnk','WATRFizz'], 'can popping open':['FOODDrnk','WATRFizz'],
       'rotor':['AEROHeli'], 'helicopter rotor':['AEROHeli'],
       'brushing teeth':['HMNMisc'], 'brush teeth':['HMNMisc'], 'teeth brushing':['HMNMisc'], 'toothbrush':['HMNMisc'],
+      'chainsaw':['MACHGrdn','TOOLPowr'], 'chain saw':['MACHGrdn','TOOLPowr'],
+      'alarm going off':['ALRMMisc','ALRMBell','ALRMElec','ALRMBuzr'], 'alarm ringing':['ALRMMisc','ALRMBell','ALRMElec','ALRMBuzr'],
+      'bell tolling':['BELLLrg'], 'tolling bell':['BELLLrg'], 'bell toll':['BELLLrg'], 'bells tolling':['BELLLrg'],
     }
     for term,catids in fixed.items():index[_normal(term)] = set(catids)&set(byid)
     result={'index':dict(index),'max_words':max(map(len,index)),
