@@ -29,6 +29,16 @@ def check():
             else:raise AssertionError('Catalogue overwritten')
             (root/'Pack/UIClick_test.wav').write_bytes(b'changed fixture')
             assert r.query_catalog(root,'click')['results'][0]['stale']
-    print('PASS category catalogue: no model cache, full candidates, honest evidence, Y/N persistence, immutable output, freshness')
+            # A sure identify row adds an unnamed file; a guess adds nothing.
+            with (root/'AUDIO_IDENTITY.csv').open('w',newline='') as f:
+                w=csv.DictWriter(f,fieldnames=['relative_path','catid','confidence']);w.writeheader()
+                w.writerow(dict(relative_path='Other/opaque.wav',catid='UIClick',confidence='sure'))
+                w.writerow(dict(relative_path='Pack/UIClick_test.wav',catid='DOORWood',confidence='a guess'))
+            r.build(root,root/'AUDIO_RECALL_identify.json',progress=lambda x:None)
+            found=r.query_catalog(root,'click',manifest_path=root/'AUDIO_RECALL_identify.json')
+            sources={x['path']:x['sources'] for x in found['results']}
+            assert sources=={'Pack/UIClick_test.wav':['name'],'Other/opaque.wav':['identify']},sources
+            assert not r.query_catalog(root,'DOORWood',manifest_path=root/'AUDIO_RECALL_identify.json')['results']
+    print('PASS category catalogue: no model cache, full candidates, honest evidence, Y/N persistence, immutable output, freshness, identify source')
 
 if __name__=='__main__':check()

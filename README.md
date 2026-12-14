@@ -40,7 +40,7 @@ plays up to 20 uncertain examples; press **Y** or **N** to save category answers
 for the next fit.
 
 ~~~bash
-python skills/audio-designer/tagging/recall_tags.py build --root MySounds --prompts
+python skills/audio-designer/tagging/recall_tags.py build --root MySounds
 python skills/audio-designer/scripts/audio_search.py find --root MySounds "short bright click"
 ~~~
 
@@ -287,13 +287,63 @@ For Claude Desktop, add this to its MCP configuration file
 ~~~
 
 Use the Python of the environment where you installed requirements.txt. The
-agent gets eight tools: library_status, search_sounds, identify_sound,
-describe_sound, more_like_these, listen_page, get_picks and export_sounds.
-listen_page opens your browser on just the sounds the agent picked; play them,
-press A to like or R to reject, then tell the agent you are done and it reads
-your picks with get_picks. Everything runs on your computer; nothing is
-uploaded. The server loads the library and models in the background when it
-starts, so searches answer in well under a second once it is ready.
+agent gets ten tools: library_status, pick_sounds, search_sounds,
+identify_sound, identify_library, describe_sound, more_like_these, listen_page,
+get_picks and export_sounds. The agent can do the whole job without you: it
+asks pick_sounds for checked picks, then exports them. If you want the last bit
+of polish, listen_page opens your browser on just its picks; press A to like or
+R to reject and the agent reads them with get_picks. Sounds you reject are never
+picked again. Everything runs on your computer; nothing is uploaded. The server
+loads the library and models in the background when it starts, so searches
+answer in well under a second once it is ready.
+
+### Let the agent pick, with no listening step
+
+~~~bash
+python skills/audio-designer/scripts/audio_pick.py --root "/path/to/MySounds" "short wooden door slam"
+python skills/audio-designer/scripts/audio_pick.py --root "/path/to/MySounds" "rain loop" --count 3 --min-seconds 5 --loop
+~~~
+
+pick_sounds (and audio_pick.py) searches, then checks every candidate the way
+a sound designer would before handing it over: it identifies the file again
+and compares the category with the brief, checks that the audio itself (not
+just the name) ranks high for the brief, that the measured words hold (short,
+bright, loopable...), the length and loop limits, that the file is audible and
+does not clip, that it avoids the words you excluded, and that two picks are
+not copies of each other. Candidates that fail are dropped with the reason;
+when too few pass, it searches again with the category's own descriptions.
+Each pick says "high", "medium" or "low" confidence and why. "High" means two
+independent readings agree on the category asked for. Measured **2026-12-14**
+on a 35,000-file test library: about 0.5 to 0.7 s per brief once the search
+service is warm. How often each confidence level is actually right is scored
+by the Accuracy workflow below.
+
+### Name every file by category at once
+
+~~~bash
+python skills/audio-designer/scripts/audio_identify.py --root "/path/to/MySounds" --all
+python skills/audio-designer/tagging/recall_tags.py build --root "/path/to/MySounds"
+~~~
+
+The first command identifies every tagged file and saves AUDIO_IDENTITY.csv
+(about 12 s for 35,000 files; no model runs on the audio). The category
+catalogue built after it adds every "sure" or "likely" identification as an
+"identify" source, so a category search for "door" also finds a door recorded as
+rec_0042.wav. The browser shows the same sentence as **What is it** when you open
+a sound. Original files are never renamed or changed.
+
+### Accuracy, scored without anyone listening
+
+The **Accuracy** GitHub Actions workflow (.github/workflows/accuracy.yml)
+downloads the real models and the ESC-50 dataset (2,000 labelled clips, file
+names are numbers), then scores identification and automatic picks:
+how often the first guess is right, how often each confidence level is right,
+and whether checked picks beat the plain search. It runs on pull requests that
+change identification and from the Actions tab. The numbers are in the job
+summary and the "accuracy" artifact. Locally:
+`python tools/bench/identify_bench.py --esc50 ESC-50-master` and
+`python tools/bench/pick_bench.py --esc50 ESC-50-master` once its audio folder is
+tagged.
 
 ### What is this sound?
 

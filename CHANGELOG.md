@@ -4,6 +4,10 @@ Changes are grouped by capability, newest first within each group. Dates and com
 
 ## Unreleased
 
+- Agents: `audio_pick.py` and the `pick_sounds` tool choose sounds with no listening step. Each candidate is re-identified, measured and checked against the brief (category, the audio itself, measured words, length, loop, audibility, clipping, avoided words, near-copies); failures are dropped with the reason, the search retries with the category's own descriptions, and every pick carries a high, medium or low confidence with reasons. Sounds a person rejected are never picked.
+- Identification: `audio_identify.py --root <library> --all` identifies every file at once into AUDIO_IDENTITY.csv (about 12 s for 35,000 files); the category catalogue uses its sure and likely rows as an "identify" source; the browser shows a **What is it** line; the `identify_library` tool runs both steps.
+- Accuracy: a GitHub Actions workflow scores identification and automatic picks with the real models on ESC-50, including how often each confidence level is right (`tools/bench/pick_bench.py`, `accuracy_summary.py`).
+- Docs: the category catalogue command no longer shows a `--prompts` flag that `build` does not accept.
 - Agents: `mcp_server.py` makes the toolkit an MCP server with eight tools, including a listen page that shows the user only the agent's shortlist and reads back their likes.
 - Browser: `?listen=<id>` shows a shortlist with a banner explaining how to like or reject.
 - Identification: `audio_identify.py` says what a sound probably is in one sentence, with a confidence word backed by agreement between the audio, the tagger's labels and the file name.

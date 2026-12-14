@@ -96,6 +96,11 @@ class Service:
             if command == 'identify':
                 import audio_identify
                 return audio_identify.identify_library(root, request['paths'], index=self.index(root))
+            if command == 'pick':
+                import audio_pick
+                return audio_pick.pick(root, request['brief'], request.get('count', 1), request.get('min_seconds'),
+                                       request.get('max_seconds'), request.get('loop', False), request.get('avoid') or [],
+                                       request.get('exclude') or [], index=self.index(root))
             if command == 'ping':
                 return {'pong': True}
             if command == 'warm':
