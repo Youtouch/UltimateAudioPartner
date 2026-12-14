@@ -197,7 +197,7 @@ def identify(a):
     taxonomy = ucs.load_taxonomy()
     byid = {r['catid']: r for r in taxonomy}
     catids, means = audio_identify.category_vectors(taxonomy)
-    rows, started = [], time.time()
+    rows, started, variants = [], time.time(), {}
     for s in scenes(a.scenes):
         sources = s['sources'].split()
         want = {c: families(c, taxonomy, byid)[1] for c in sources}
@@ -207,6 +207,18 @@ def identify(a):
         card = audio_identify.card_for('clip.wav', tags['labels'], vector, {}, [], {'recognition_status': 'recognised'},
                                        catids, means, taxonomy, byid)
         answers = [c['category'].upper() for c in card['candidates']]
+        for w in (10, 4, 2):  # does tagging in shorter windows, or keeping more labels, hear the quieter layers?
+            probs = tag_samples(y16, 16000, window=w)
+            for top, floor in ((8, 0.1), (15, 0.05)):
+                labs = summarise(*probs, top=top, floor=floor)['labels']
+                heard = audio_identify.heard_families(labs, taxonomy)
+                lay = {c['category'].upper() for c in audio_identify.layers(card['candidates'], labs, byid, taxonomy)}
+                key = f'window_{w}s_top{top}'
+                v = variants.setdefault(key, [0, 0, 0, 0])
+                v[0] += sum(bool(heard & f) for f in want.values())
+                v[1] += sum(bool(lay & f) for f in want.values())
+                v[2] += len(lay)
+                v[3] += sum(f not in set().union(*want.values()) for f in lay)
         layers = [c['category'].upper() for c in card.get('layers', [])] or answers[:1]
         label_fams = [byid[c]['category'] for c in audio_identify.label_reading(tags['labels'], taxonomy)]
         allowed = set().union(*want.values())
@@ -223,6 +235,10 @@ def identify(a):
             'audio_reading': {k: round(v, 3) for k, v in list(card['readings']['audio'].items())[:5]},
         })
     total = sum(len(r['sources']) for r in rows)
+    print(json.dumps({'tagger_windows': {k: {'sources_in_labels': round(v[0] / max(1, total), 3),
+                                             'sources_named_as_layers': round(v[1] / max(1, total), 3),
+                                             'layers_not_there': round(v[3] / max(1, v[2]), 3)}
+                                         for k, v in variants.items()}}, indent=1), file=sys.stderr)
 
     def share(key, of=None):
         return round(sum(r[key] for r in rows) / max(1, of if of is not None else len(rows)), 3)
