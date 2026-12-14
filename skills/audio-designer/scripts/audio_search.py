@@ -21,6 +21,7 @@ measured definition cannot empty a search. A file without measurements never pas
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -196,7 +197,7 @@ class Index:
             wanted={stem(w) for w in words(query)}
             score=np.array([float(len(wanted & {stem(w) for w in words(n)})) for n in self.names])
             return {'name':np.where(score>0,score,-np.inf)},{},{'name':1.}
-        from audio_tag import embed_text, tagger
+        from audio_tag import embed_text, label_names as tagger_labels
         main = head(query)
         q = embed_text([query, f'the sound of {query}', main])
         q_audio = q[:2].mean(0) / np.linalg.norm(q[:2].mean(0))
@@ -209,13 +210,13 @@ class Index:
                 + np.array([0.3 * (main_stem in s) + 0.05 * len(others & s) for s in name_stems]))
         name=np.where((self.rows>=0)|(name>0),name,-np.inf)
         # label: AudioSet labels that name the sound word outright; failing that, the nearest by meaning, at half weight
-        label_names = list(tagger()[1].config.id2label.values())
+        label_names = tagger_labels()
         direct = {n: 1.0 for n in label_matches(main_stem, label_names)}
         if direct:
             wanted, weight = direct, 1.0
         else:
-            if getattr(self, '_label_vectors', None) is None:  # 527 fixed names: embed once per index
-                self._label_vectors = embed_text([f'the sound of {n.lower()}' for n in label_names])
+            if getattr(self, '_label_vectors', None) is None:  # 527 fixed names: embed once, then from disk
+                self._label_vectors = label_vectors(label_names)
             sims = self._label_vectors @ q[0]
             top = np.argsort(-sims)[:5]
             wanted, weight = {label_names[i]: float(sims[i]) for i in top if sims[i] >= sims[top[0]] - 0.08}, 0.5
@@ -269,6 +270,38 @@ class Index:
                  'evidence': {src: {'rank': int(ranks[src][i]) + 1 if ranks[src][i] >= 0 else None,
                                     'score': round(float(scores[src][i]), 3) if np.isfinite(scores[src][i]) else None} for src in scores}}
                 for i in best[:top]], wanted
+
+
+def label_vectors(names):
+    """CLAP text vectors of 'the sound of <label>' for every tagger label, cached on disk (see text_vectors)."""
+    return text_vectors([f'the sound of {n.lower()}' for n in names])
+
+
+def text_vectors(prompts):
+    """CLAP text vectors of fixed prompts, cached per model and prompt list in the user's cache folder (UAP_CACHE),
+    so only the first use on a machine embeds them."""
+    import hashlib
+    from audio_tag import CLAP, embed_text
+    prompts = list(prompts)
+    key = hashlib.sha256(json.dumps([CLAP, prompts]).encode('utf-8')).hexdigest()[:16]
+    folder = Path(os.environ.get('UAP_CACHE') or Path.home() / '.cache' / 'ultimate-audio-partner')
+    cache = folder / f'text_vectors_{key}.npy'
+    try:
+        vectors = np.load(cache, allow_pickle=False)
+        if vectors.shape == (len(prompts), DIM) and np.isfinite(vectors).all():
+            return vectors
+    except (OSError, ValueError):
+        pass
+    vectors = np.concatenate([np.asarray(embed_text(prompts[i:i + 256]), dtype='<f4')
+                              for i in range(0, len(prompts), 256)]) if prompts else np.zeros((0, DIM), '<f4')
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        temporary = cache.with_suffix('.tmp.npy')
+        np.save(temporary, vectors)
+        temporary.replace(cache)
+    except OSError:
+        pass
+    return vectors
 
 
 def category_search(root, query, precision=.9):
@@ -489,23 +522,52 @@ def main():
     a = parser.parse_args()
     if a.cmd == 'check':
         return check()
+    if a.cmd in ('find', 'like'):
+        import search_service
+        request = {'command': a.cmd, 'root': str(a.root.resolve())}
+        if a.cmd == 'find':
+            request.update(query=a.query, top=a.top, precision=a.precision)
+        else:
+            request.update(approved=a.approved, rejected=a.rejected, avoid=a.avoid, min_seconds=a.min_seconds, top=a.top)
+        answer = search_service.ask(request)
+        if answer is not None:
+            return print(json.dumps(answer, indent=1))
     if a.cmd == 'find':
-        category = category_search(a.root, a.query, a.precision)
-        if category is not None:
-            return print(json.dumps(category, indent=1))
+        return print(json.dumps(find_json(a.root, a.query, a.top, a.precision), indent=1))
     index = Index(a.root)
     if a.cmd == 'names':
         return print(f'{len(index.names)} names embedded, cache at {a.root / "AUDIO_NAMES_clap.npz"}')
     if a.cmd == 'like':
         return print(json.dumps(like(index, a.approved, a.rejected, a.avoid, a.min_seconds, a.top), indent=1))
-    results, wanted = index.find(a.query, a.top * 2)  # room for the copies collapsed below
+
+
+def find_json(root, query, top=20, precision=.9, index=None):
+    """What `find` prints: the whole category set for a category word, else the fused ranking.
+    `index` may be a callable returning an already loaded Index (the search service keeps one)."""
+    root = Path(root)
+    category = category_search(root, query, precision)
+    if category is not None:
+        return category
+    index = index() if callable(index) else (index or Index(root))
+    results, wanted = index.find(query, top * 2)  # room for the copies collapsed below
     groups = {}
-    if (a.root / 'AUDIO_GROUPS.csv').exists():
-        with (a.root / 'AUDIO_GROUPS.csv').open(encoding='utf-8', newline='') as f:
+    if (root / 'AUDIO_GROUPS.csv').exists():
+        with (root / 'AUDIO_GROUPS.csv').open(encoding='utf-8', newline='') as f:
             groups = {r['relative_path']: r for r in csv.DictReader(f)}
-    results = collapse_duplicates(results, groups, a.top)
-    text, filters = index.parse(a.query)
-    print(json.dumps({'sound': text, 'filters': filters, 'labels_used': wanted, 'results': results}, indent=1))
+    results = collapse_duplicates(results, groups, top)
+    text, filters = index.parse(query)
+    return {'sound': text, 'filters': filters, 'labels_used': wanted, 'results': results}
+
+
+def demo_library(root):
+    from demo_metadata import read_demo
+    return bool(read_demo(Path(root)))
+
+
+def warm_models():
+    """Load what a word search needs, so the first real query does not pay for it."""
+    from audio_tag import embed_text
+    embed_text(['warm up'])
 
 
 if __name__ == '__main__':

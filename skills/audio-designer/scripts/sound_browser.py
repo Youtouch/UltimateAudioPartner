@@ -92,6 +92,13 @@ class Library:
         descriptors = audio_describe.read_descriptors(self.root)
         table = audio_describe.table_for(paths, descriptors) if descriptors else None
         masks = [audio_describe.word_mask(w[0], table) for w in audio_describe.WORDS] if table is not None else []
+        # Per-row lists built column-wise: indexing numpy scalars row by row cost seconds on a large library.
+        earned = [[] for _ in paths]
+        for k, m in enumerate(masks):
+            for n in np.flatnonzero(m).tolist():
+                earned[n].append(k)
+        numbers = list(zip(*[[None if v != v else round(v, 4) for v in table[m].tolist()] for m in SHOWN])) \
+            if table is not None else []
         groups = {}
         gpath = self.metadata_root / 'AUDIO_GROUPS.csv'
         if gpath.exists():
@@ -122,24 +129,65 @@ class Library:
                          ids(pairs(tag['top_labels'])) if tag else [], timeline,
                          int(tag['clap_row']) if tag and tag.get('clap_row') else -1,
                          vocab_tags.get(rel, []),
-                         [k for k, m in enumerate(masks) if m[n]],
-                         [None if not np.isfinite(table[m][n]) else round(float(table[m][n]), 4) for m in SHOWN]
-                         if table is not None and rel in descriptors else None,
+                         earned[n],
+                         list(numbers[n]) if table is not None and rel in descriptors else None,
                          [group['duplicate_set'], group['duplicate_of'], group['variation_set'], int(group['variation_size'] or 0)]
                          if group else None,led.get('recognition_status') or (tag or {}).get('recognition_status') or ('recognised' if tag else 'not tagged')])
         words = [{'word': w[0], 'aliases': list(w[1]), 'explain': w[3], 'measures': [m for m, _, _ in w[2]],
                   'rule': ' and '.join(f'{m} {op} {v:g}' for m, op, v in w[2])} for w in audio_describe.WORDS]
-        waveforms = {}
-        for rel in paths:
-            try:
-                waveforms[rel] = self.waveform(rel)
-            except (ValueError, OSError, subprocess.SubprocessError):
-                pass  # corrupt/missing audio remains visible with its other evidence
+        # Waveforms are not in the list: the page asks /api/waveforms for the rows it shows (100 at a time),
+        # so a 35,000-file library opens without reading 35,000 cache files first.
         return {'labels': names, 'vocab': vocab, 'rows': rows, 'verdicts': self.verdicts(), 'root': str(self.root),
-                'waveforms': waveforms, 'demo': demo_metadata.read_demo(self.root),
+                'waveforms': {}, 'demo': demo_metadata.read_demo(self.root),
                 'tagged': len(tagged), 'total': len(rows), 'words': words, 'measured': len(descriptors),
                 'numbers': {m: list(audio_describe.NUMBERS[m]) + [audio_describe.MEASURE_EXPLAIN.get(m, '')] for m in SHOWN},
                 'shown': SHOWN, 'examples': self.examples(rows, vocab, words)}
+
+    LIST_SOURCES = ('AUDIO_TAGS.csv', 'AUDIO_LEDGER_files.csv', 'AUDIO_VOCAB_TAGS.csv', 'AUDIO_GROUPS.csv',
+                    'AUDIO_DESCRIPTORS.csv', 'UAP_DEMO.json')
+
+    def list_stamp(self):
+        """What the list is made of: the index files and the code that turns them into rows. None when a
+        missing ledger means the list comes from walking the folder, which no stamp can describe."""
+        if not (self.metadata_root / 'AUDIO_LEDGER_files.csv').exists():
+            return None
+        files = {}
+        for folder in {self.root, self.metadata_root}:
+            for name in self.LIST_SOURCES:
+                try:
+                    stat = (folder / name).stat()
+                    files[f'{folder}/{name}'] = [stat.st_size, stat.st_mtime_ns]
+                except OSError:
+                    files[f'{folder}/{name}'] = None
+        import hashlib
+        code = hashlib.sha256()
+        for module in (__file__, audio_describe.__file__, demo_metadata.__file__, audio_visuals.__file__):
+            code.update(Path(module).read_bytes())
+        return {'list': 1, 'root': str(self.root), 'files': files, 'code': code.hexdigest()}
+
+    def list_body(self):
+        """/api/data as bytes. The list part is cached on disk against list_stamp(), so a large library opens
+        in a file read; verdicts are always read fresh and added last."""
+        stamp = self.list_stamp()
+        cache = self.metadata_root / audio_visuals.CACHE / 'browser_list.json'
+        body = None
+        if stamp is not None:
+            try:
+                head, _, cached = cache.read_bytes().partition(b'\n')
+                if json.loads(head) == stamp and cached.endswith(b'}'):
+                    body = cached
+            except (OSError, ValueError):
+                pass
+        if body is None:
+            data = self.payload()
+            data.pop('verdicts', None)
+            body = json.dumps(data, separators=(',', ':')).encode('utf-8')
+            if stamp is not None:
+                try:
+                    audio_visuals._atomic(cache, json.dumps(stamp, separators=(',', ':')).encode('utf-8') + b'\n' + body)
+                except OSError:
+                    pass  # a read-only library still opens, just without the shortcut next time
+        return body[:-1] + b',"verdicts":' + json.dumps(self.verdicts(), separators=(',', ':')).encode('utf-8') + b'}'
 
     @staticmethod
     def examples(rows, vocab, words):
@@ -313,6 +361,21 @@ class Library:
         with self.visual_lock:
             return audio_visuals.waveform(self.root, self.file(rel), cache_root=self.metadata_root)
 
+    def waveforms(self, paths, limit=400):
+        """Cached envelopes for the rows the page is showing. A file whose preview cannot be made gets
+        {'error': ...}, so the page shows it as unavailable instead of asking again."""
+        if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
+            raise ValueError('waveforms needs a list of paths')
+        out = {}
+        with self.visual_lock:
+            folder = audio_visuals._folder(self.root, self.metadata_root)
+            for rel in paths[:limit]:
+                try:
+                    out[rel] = audio_visuals.waveform(self.root, self.file(rel), cache_root=self.metadata_root, folder=folder)
+                except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                    out[rel] = {'error': str(exc) or type(exc).__name__}
+        return out
+
     def spectrogram(self, rel):
         with self.visual_lock:
             return audio_visuals.spectrogram(self.root, self.file(rel), cache_root=self.metadata_root)
@@ -409,7 +472,12 @@ def handler(lib):
                     self.end_headers()
                     self.wfile.write(body)
                 elif url.path == '/api/data':
-                    self.send_json(lib.payload())
+                    body = lib.list_body()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
                 elif url.path == '/api/search':
                     self.send_json(lib.search(q['q'], float(q.get('precision', .9))))
                 elif url.path == '/api/categories':
@@ -456,6 +524,8 @@ def handler(lib):
                     self.send_json(lib.set_category_answer(body))
                 elif self.path == '/api/export':
                     self.send_json(lib.export(body))
+                elif self.path == '/api/waveforms':
+                    self.send_json(lib.waveforms(body.get('paths')))
                 elif self.path == '/api/compare':
                     self.send_json(lib.compare(body.get('paths')))
                 elif self.path == '/api/choose-folder':
@@ -524,6 +594,13 @@ def choose_folder():
         window.destroy()
 
 
+def _quietly(task):
+    try:
+        task()
+    except Exception as exc:  # warming is an optimisation: the first real request reports any error
+        print(f'NOTE could not prepare the list in advance: {exc}', file=sys.stderr, flush=True)
+
+
 class Server(ThreadingHTTPServer):
     # HTTPServer sets SO_REUSEADDR, which on Windows lets a second server bind a port already in use:
     # two servers would share it silently and the free-port fallback below would never trigger.
@@ -549,6 +626,8 @@ def main():
     else:
         sys.exit(f'No free port from {a.port} to {a.port + 19}')
     port = server.server_address[1]
+    # Prepare the list while the browser window opens; a request arriving first simply builds it itself.
+    threading.Thread(target=lambda: _quietly(lib.list_body), daemon=True).start()
     url = f'http://127.0.0.1:{port}/'
     print(f'Sound browser on {url} for {lib.root} - Ctrl+C to stop', flush=True)
     if not a.no_open:

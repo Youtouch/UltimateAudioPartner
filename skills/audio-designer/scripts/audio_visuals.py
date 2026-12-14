@@ -4,6 +4,7 @@ The browser reads these small caches; decoding happens once per size/mtime/versi
 bounded blocks, so a long recording does not need a whole-file PCM array in memory. No models are used.
 """
 from contextlib import contextmanager
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -20,21 +21,36 @@ BINS = 128
 CACHE = 'AUDIO_VISUALS'
 
 
+@lru_cache(maxsize=64)
+def _resolved(folder):
+    """A library or cache root resolves once per process: a browser list asks for thousands of files."""
+    return Path(folder).resolve()
+
+
 def _source(root, path):
-    root, path = Path(root).resolve(), Path(path).resolve()
+    root, path = _resolved(str(root)), Path(path).resolve()
     if not path.is_relative_to(root) or not path.is_file():
         raise FileNotFoundError(str(path))
     return root, path
 
 
-def cache_path(root, path, cache_root=None):
-    root, path = _source(root, path)
-    destination=Path(cache_root).resolve() if cache_root else root
+def _folder(root, cache_root=None):
+    destination = _resolved(str(cache_root)) if cache_root else _resolved(str(root))
     folder = destination / CACHE
     if not folder.resolve().is_relative_to(destination):
         raise ValueError('The visual cache must stay inside the library')
+    return folder
+
+
+def _cache_file(root, path, folder):
+    """`root` and `path` already resolved by _source."""
     name = hashlib.sha256(path.relative_to(root).as_posix().encode('utf-8')).hexdigest()
     return folder / (name + '.json')
+
+
+def cache_path(root, path, cache_root=None):
+    root, path = _source(root, path)
+    return _cache_file(root, path, _folder(root, cache_root))
 
 
 def _stamp(path):
@@ -170,9 +186,10 @@ def _analyse(path):
             'match_lufs': round(loudness, 6) if loudness is not None else None, 'match_basis': basis}
 
 
-def waveform(root, path, cache_root=None):
+def waveform(root, path, cache_root=None, folder=None):
+    """`folder`, from _folder(), lets a caller asking for many files skip the cache-folder check per file."""
     root, path = _source(root, path)
-    cache = cache_path(root, path, cache_root=cache_root)
+    cache = _cache_file(root, path, folder or _folder(root, cache_root))
     stamp = _stamp(path)
     try:
         old = json.loads(cache.read_text(encoding='utf-8'))
