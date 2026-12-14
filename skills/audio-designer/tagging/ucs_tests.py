@@ -29,6 +29,11 @@ def contract(api):
     assert api.resolve_query('button/UI select')['remaining_query']==''
     assert set(api.resolve_query('FOOTSTEPS')['catids'])=={'FEETHmn','FEETHors','FEETAnml','FEETCrea','FEETMisc'}
     assert api.resolve_query('unclassified texture with nothing identifiable')['catids']==[]
+    # A leftover word naming a sibling subcategory narrows the match (ESC-50 misses).
+    for query,catid in {'car horn':'VEHHorn','glass breaking':'GLASBrk','door wood knock':'DOORKnck',
+                        'door wood creaks':'DOORCreak','crackling fire':'FIRECrkl'}.items():
+        assert api.resolve_query(query)['catids']==[catid],query
+        assert api.resolve_query(query)['remaining_query']=='',query
     assert not api.weak_matches('Click Pack/Unknown/quux_03.wav'), 'parent and pack names hidden'
     assert not api.weak_matches('Pack/clickbait.wav'), 'whole words, no substring label leakage'
     assert not api.weak_matches('Pack/no_click.wav'), 'negated names are not positive truth'

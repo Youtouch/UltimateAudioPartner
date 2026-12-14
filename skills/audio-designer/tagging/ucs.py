@@ -296,6 +296,36 @@ def weak_matches(path,taxonomy=None):
     return set().union(*(h[3] for h in maximal)) if maximal else set()
 
 
+def _stem(word):
+    word=_singular(word)
+    for suffix in ('ing','ed','es','s','e'):
+        if word.endswith(suffix) and len(word)-len(suffix)>=3:return word[:-len(suffix)]
+    return word
+
+
+def _refine(words,consumed,catids,compiled):
+    """Narrow a match with a leftover word that names a sibling subcategory.
+
+    "car horn" matches CAR, but HORN is its sibling in VEHICLES; "glass
+    breaking" is GLASS BREAK, not GLASS MISC. A leftover word that is the
+    subcategory name wins; otherwise a concrete UCS synonym that points to at
+    most two siblings. Descriptive words ("short", "bright") never narrow.
+    """
+    cats={compiled['byid'][cid]['category'] for cid in catids}
+    siblings=[compiled['byid'][cid] for cat in cats for cid in sorted(compiled['bycat'][cat])]
+    left=[(i,w) for i,w in enumerate(words) if i not in consumed and w not in STOP|DESCRIPTORS and len(w)>=3]
+    for exact in (True,False):
+        for i,w in left:
+            stem=_stem(w)
+            if exact:found={r['catid'] for r in siblings if stem in {_stem(x) for x in _normal(r['subcategory'])}}
+            else:
+                found={r['catid'] for r in siblings if stem in {_stem(x) for t in r['synonyms'] for x in _normal(t)}}
+                if len(found)>2:found=set()
+            if found and found!=catids:
+                consumed.add(i);return found
+    return catids
+
+
 def resolve_query(query,taxonomy=None,aliases=None):
     """Resolve a UCS CatID, parent name, family, alias or distinctive synonym.
 
@@ -333,6 +363,7 @@ def resolve_query(query,taxonomy=None,aliases=None):
         for i in range(len(normalized)-len(catwords)+1):
             if normalized[i:i+len(catwords)]==catwords and catids&children:
                 catids=catids&children;consumed.update(range(i,i+len(catwords)))
+    catids=_refine(normalized,consumed,catids,compiled)
     rows=[compiled['byid'][cid] for cid in sorted(catids)]
     if len(rows)==1:label=rows[0]['category']+' › '+rows[0]['subcategory']
     elif rows and len({r['category'] for r in rows})==1:label=rows[0]['category']+' ('+str(len(rows))+' subcategories)'
