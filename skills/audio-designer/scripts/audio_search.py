@@ -610,4 +610,10 @@ def warm_models():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as exc:  # a missing model is a setup problem: say how to fix it, without a traceback
+        if type(exc).__name__ != 'ModelsMissing':
+            raise
+        print(exc, file=sys.stderr)
+        sys.exit(2)

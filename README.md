@@ -96,24 +96,39 @@ FFmpeg discovery checks the FFMPEG environment variable, then the Windows
 WinGet Gyan bundle on Windows, then PATH. FFMPEG must point to the executable;
 ffprobe must be beside it (without .exe on macOS/Linux).
 
-The first tag/search pass downloads models into the Hugging Face cache.
-Weight sizes measured **2026-10-12**. Allow roughly **1 GB** for the default model weights, plus configuration,
-tokenizer files and package dependencies. Once cached, inference runs locally.
+The tool never contacts a website while it works. It loads its sound models from
+the `models` folder at the top of the tool, and nothing else: no account, no sign-in,
+no terms to accept, and no sound file ever leaves your computer.
 
-| Model | Approximate weight download | Purpose | Licence |
+If the tool came with its `models` folder, there is nothing to set up. If not, build
+the folder once on a machine with internet access and copy it next to the tool:
+
+```
+python tools/fetch_models.py
+```
+
+Add `--ast` for the optional tagger. If the models are already in a Hugging Face
+cache on this machine, `python tools/fetch_models.py --from-cache` copies them
+without any network access. `python skills/audio-designer/scripts/model_store.py status`
+shows what is installed and where. Set UAP_MODELS to keep the folder elsewhere.
+
+If a model is missing, tagging, identifying, searching and picking stop with a
+message that says what to install. They never fall back to file names alone and
+never mark your files as unreadable because a model could not load.
+Weight sizes measured **2026-10-12**. Allow roughly **1 GB** for the default models.
+
+| Model | Approximate size | Purpose | Licence |
 |---|---:|---|---|
 | mispeech/ced-base | 343 MB | 527 AudioSet labels, default tagger | Apache-2.0 |
 | laion/clap-htsat-unfused | 615 MB | Audio/text fingerprints and search | Apache-2.0 |
 | MIT/ast-finetuned-audioset-10-10-0.4593 | 346 MB, optional | Alternative tagger with AUDIO_TAGGER=ast | BSD-3-Clause |
 
-See [NOTICE](NOTICE). CED uses model code pinned to a reviewed revision.
-Model downloads require network access on first use; no sound files are uploaded.
-For an offline machine, populate the same model cache beforehand and set
-HF_HUB_OFFLINE=1 and TRANSFORMERS_OFFLINE=1.
+See [NOTICE](NOTICE). CED uses model code pinned to a reviewed revision, stored in
+the models folder with its weights.
 
 ## Tutorial: your first small library
 
-Allow about ten minutes after installing dependencies and caching models.
+Allow about ten minutes after installing dependencies and the models folder.
 Start with a folder containing 5–10 short sounds you have permission to use,
 preferably under pack subfolders. Replace MySounds below with that folder.
 The library must be writable: indexes and your verdicts live beside the sounds.

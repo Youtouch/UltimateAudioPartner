@@ -263,9 +263,11 @@ def cached_checkpoint(explicit=None):
     if explicit:
         candidates = [Path(explicit)]
     else:
+        import model_store
+        own = model_store.find(MODEL)
         from huggingface_hub.constants import HF_HUB_CACHE
         snapshots = Path(HF_HUB_CACHE) / ("models--" + MODEL.replace("/", "--")) / "snapshots"
-        candidates = sorted(snapshots.glob("*"))
+        candidates = ([own] if own else []) + sorted(snapshots.glob("*"))
     for candidate in candidates:
         if ((candidate / "config.json").exists()
                 and ((candidate / "model.safetensors").exists() or (candidate / "pytorch_model.bin").exists())
