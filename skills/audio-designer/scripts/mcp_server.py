@@ -33,7 +33,9 @@ INSTRUCTIONS = (
     'To choose sounds for one need, call pick_sounds with a plain brief ("short wooden door slam") and '
     'any limits: it re-identifies and measures every candidate, drops the ones that fail, and returns checked picks '
     'with a confidence and reasons. Deliver high and medium picks directly (export_sounds). For a low pick, try other '
-    'words or limits before delivering it, and say it is unverified. Report confidence honestly ("a guess" is a guess). '
+    'words or limits before delivering it, and say it is unverified. When exporting, give each need its own event '
+    '(event="door_open") so its picks become variations of one game sound; for a Godot project add engine="godot". '
+    'Report confidence honestly ("a guess" is a guess). '
     'Run identify_library once after tagging so category searches also find badly named files. listen_page and '
     'get_picks are optional polish for a user who wants to choose by ear; never require them. Never propose a sound '
     'the user rejected. Labels are a model\'s reading; measured words are exact.')
